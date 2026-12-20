@@ -2,9 +2,10 @@ import crypto from 'node:crypto';
 import {
   getVaultConfig,
   PublicRepoError,
-  pullEncryptedVault,
-  pushEncryptedVault,
+  pullEncryptedVaultDocument,
+  pushEncryptedVaultDocument,
 } from './hfVault.ts';
+import { verifyProviderKeyRemote } from './providerAdapters.ts';
 import {
   getPrimaryMaskedHint,
   getProviderSchema,
@@ -14,7 +15,6 @@ import {
   resolveUniqueLabel,
   scrubSecretsFromText,
   validateCredentials,
-  validatePublicHttpsUrl,
   type ProviderId,
 } from './providers.ts';
 
@@ -71,15 +71,15 @@ export interface VaultStatus {
   message: string;
 }
 
-export interface SelectedRoutingKey {
+export interface DecryptedRoutingCandidate {
   mode: 'auto' | 'pinned';
   provider: ProviderId;
   keyId: string;
   keyLabel: string;
+  credentials: Record<string, string>;
 }
 
 const COOLDOWN_MS = 5 * 60 * 1000;
-const TEST_TIMEOUT_MS = 7_000;
 
 function toMasked(entry: StoredKeyEntry): MaskedKeyEntry {
   const schema = getProviderSchema(entry.provider);
@@ -111,23 +111,21 @@ function normalizePriorities(entries: StoredKeyEntry[]): void {
   });
 }
 
-async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TEST_TIMEOUT_MS);
-  try {
-    return await fetch(url, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 class KeyManager {
   // Decrypted keys live ONLY in server memory; persisted encrypted inside the private HF dataset repo.
   private entries: StoredKeyEntry[] = [];
+  private bindingsGetter: () => unknown[] = () => [];
+  private bindingsSetter: (bindings: unknown[]) => void = () => undefined;
   private bootSynced = false;
   private vaultState: VaultSyncState = 'not_configured';
   private lastSyncedAt: string | null = null;
-  private vaultMessage = 'Set HF_TOKEN, HF_DATASET_REPO, and VAULT_MASTER_KEY to persist encrypted keys.';
+  private vaultMessage =
+    'Set HF_TOKEN, HF_DATASET_REPO, and APP_PASSCODE (or VAULT_MASTER_KEY) to persist encrypted keys and sandbox bindings.';
+
+  registerBindingsStore(getter: () => unknown[], setter: (bindings: unknown[]) => void): void {
+    this.bindingsGetter = getter;
+    this.bindingsSetter = setter;
+  }
 
   private refreshUnconfiguredState(): void {
     const cfg = getVaultConfig();
@@ -140,7 +138,7 @@ class KeyManager {
     }
   }
 
-  private async ensureBootSynced(): Promise<void> {
+  async ensureBootSynced(): Promise<void> {
     if (this.bootSynced) return;
     this.bootSynced = true;
     const cfg = getVaultConfig();
@@ -151,7 +149,7 @@ class KeyManager {
     try {
       await this.syncFromVault();
     } catch {
-      // Errors are captured into vaultState / vaultMessage inside syncFromVault
+      // Captured into vaultState / vaultMessage inside syncFromVault
     }
   }
 
@@ -186,7 +184,7 @@ class KeyManager {
     };
   }
 
-  private async persistToVaultIfConfigured(): Promise<void> {
+  async persistVaultIfConfigured(): Promise<void> {
     const cfg = getVaultConfig();
     if (!cfg.status.configured) {
       this.refreshUnconfiguredState();
@@ -194,7 +192,10 @@ class KeyManager {
     }
 
     try {
-      const { updatedAt } = await pushEncryptedVault(this.entries);
+      const { updatedAt } = await pushEncryptedVaultDocument({
+        keys: this.entries,
+        bindings: this.bindingsGetter(),
+      });
       this.vaultState = 'synced';
       this.lastSyncedAt = updatedAt;
       this.vaultMessage = `Encrypted vault synced to ${cfg.status.repo}.`;
@@ -222,11 +223,12 @@ class KeyManager {
     }
 
     try {
-      const pulled = await pullEncryptedVault<StoredKeyEntry>();
-      this.entries = pulled.entries.filter(
+      const pulled = await pullEncryptedVaultDocument<StoredKeyEntry, unknown>();
+      this.entries = pulled.document.keys.filter(
         (e) => e && typeof e.id === 'string' && isValidProviderId(e.provider) && e.credentials
       );
       normalizePriorities(this.entries);
+      this.bindingsSetter(pulled.document.bindings);
       this.vaultState = 'synced';
       this.lastSyncedAt = pulled.updatedAt;
       this.vaultMessage = pulled.exists
@@ -291,7 +293,7 @@ class KeyManager {
     normalizePriorities(this.entries);
 
     try {
-      await this.persistToVaultIfConfigured();
+      await this.persistVaultIfConfigured();
     } catch (err) {
       this.entries = prevSnapshot;
       throw err;
@@ -310,9 +312,7 @@ class KeyManager {
   ): Promise<{ key: MaskedKeyEntry; vault: VaultStatus }> {
     await this.ensureBootSynced();
     const target = this.entries.find((e) => e.id === id);
-    if (!target) {
-      throw new Error('Key not found.');
-    }
+    if (!target) throw new Error('Key not found.');
 
     const backup: StoredKeyEntry = {
       ...target,
@@ -341,7 +341,7 @@ class KeyManager {
     target.updatedAt = new Date().toISOString();
 
     try {
-      await this.persistToVaultIfConfigured();
+      await this.persistVaultIfConfigured();
     } catch (err) {
       Object.assign(target, backup);
       throw err;
@@ -381,7 +381,7 @@ class KeyManager {
     });
 
     try {
-      await this.persistToVaultIfConfigured();
+      await this.persistVaultIfConfigured();
     } catch (err) {
       this.entries = prevSnapshot;
       throw err;
@@ -400,7 +400,7 @@ class KeyManager {
     normalizePriorities(this.entries);
 
     try {
-      await this.persistToVaultIfConfigured();
+      await this.persistVaultIfConfigured();
     } catch (err) {
       this.entries = prevSnapshot;
       throw err;
@@ -419,76 +419,10 @@ class KeyManager {
     let setCooldown = false;
 
     try {
-      if (target.provider === 'pandastack') {
-        const schema = getProviderSchema('pandastack');
-        const base = target.credentials.baseUrl
-          ? validatePublicHttpsUrl(target.credentials.baseUrl)
-          : schema.defaultBaseUrl!;
-        const res = await fetchWithTimeout(`${base}/v1/sandboxes`, {
-          method: 'GET',
-          headers: { Authorization: `Bearer ${target.credentials.apiKey}` },
-        });
-        if (res.ok) {
-          status = 'ok';
-          message = `Connected to PandaStack (${res.status}).`;
-        } else if (res.status === 401 || res.status === 403) {
-          message = `PandaStack rejected the API key (${res.status}).`;
-        } else if (res.status === 402 || res.status === 429 || res.status >= 500) {
-          setCooldown = true;
-          message = `PandaStack returned ${res.status}. Key placed on temporary cooldown.`;
-        } else {
-          message = `PandaStack check returned HTTP ${res.status}.`;
-        }
-      } else if (target.provider === 'vercel-sandbox') {
-        const projectId = encodeURIComponent(target.credentials.projectId);
-        const teamId = encodeURIComponent(target.credentials.teamId);
-        const res = await fetchWithTimeout(
-          `https://api.vercel.com/v9/projects/${projectId}?teamId=${teamId}`,
-          {
-            method: 'GET',
-            headers: { Authorization: `Bearer ${target.credentials.token}` },
-          }
-        );
-        if (res.ok) {
-          status = 'ok';
-          message = 'Vercel token, team ID, and project ID verified.';
-        } else if (res.status === 401 || res.status === 403) {
-          message = `Vercel rejected token or team/project access (${res.status}).`;
-        } else if (res.status === 404) {
-          message = 'Vercel project or team ID not found (404).';
-        } else if (res.status === 402 || res.status === 429 || res.status >= 500) {
-          setCooldown = true;
-          message = `Vercel returned ${res.status}. Key placed on temporary cooldown.`;
-        } else {
-          message = `Vercel check returned HTTP ${res.status}.`;
-        }
-      } else if (target.provider === 'upstash-box') {
-        const res = await fetchWithTimeout('https://api.box.upstash.io/v2/box', {
-          method: 'GET',
-          headers: { 'X-Box-Api-Key': target.credentials.apiKey },
-        });
-        if (res.ok) {
-          status = 'ok';
-          message = 'Upstash Box API key verified.';
-        } else if (res.status === 401 || res.status === 403) {
-          message = `Upstash Box rejected the API key (${res.status}).`;
-        } else if (res.status === 402 || res.status === 429 || res.status >= 500) {
-          setCooldown = true;
-          message = `Upstash Box returned ${res.status}. Key placed on temporary cooldown.`;
-        } else {
-          message = `Upstash Box check returned HTTP ${res.status}.`;
-        }
-      } else if (target.provider === 'modal') {
-        const idOk = /^(ak|wk)-[A-Za-z0-9_-]{6,}$/.test(target.credentials.tokenId);
-        const secretOk = /^(as|ws)-[A-Za-z0-9_-]{6,}$/.test(target.credentials.tokenSecret);
-        if (idOk && secretOk) {
-          status = 'ok';
-          message = 'Token ID & Secret format valid (Modal sandboxes authenticate via SDK, not a generic ping).';
-        } else {
-          status = 'error';
-          message = 'Expected Modal Token ID starting with ak-/wk- and Secret starting with as-/ws-.';
-        }
-      }
+      const check = await verifyProviderKeyRemote(target.provider, target.credentials);
+      status = check.ok ? 'ok' : 'error';
+      message = check.message;
+      setCooldown = check.cooldown;
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err);
       message = scrubSecretsFromText(raw, target.credentials);
@@ -502,7 +436,7 @@ class KeyManager {
     target.updatedAt = target.lastTestedAt;
 
     try {
-      await this.persistToVaultIfConfigured();
+      await this.persistVaultIfConfigured();
     } catch {
       // Keep test outcome visible even if remote sync fails
     }
@@ -510,42 +444,83 @@ class KeyManager {
     return { key: toMasked(target), vault: this.getVaultStatus() };
   }
 
-  async selectRoutingKey(options?: {
+  // Server-internal only — never return decrypted credentials in any API or MCP response.
+  async getDecryptedCandidates(options?: {
     keyId?: string;
     provider?: ProviderId;
-  }): Promise<SelectedRoutingKey | null> {
+    includeCooldown?: boolean;
+  }): Promise<DecryptedRoutingCandidate[]> {
     await this.ensureBootSynced();
     normalizePriorities(this.entries);
     const now = Date.now();
 
     if (options?.keyId) {
       const pinned = this.entries.find((e) => e.id === options.keyId && e.enabled);
-      if (pinned) {
-        return {
+      if (!pinned) {
+        throw new Error('Selected routing key was not found or is disabled.');
+      }
+      return [
+        {
           mode: 'pinned',
           provider: pinned.provider,
           keyId: pinned.id,
           keyLabel: pinned.label,
-        };
-      }
+          credentials: { ...pinned.credentials },
+        },
+      ];
     }
 
-    const candidates = this.entries.filter((e) => {
+    const filtered = this.entries.filter((e) => {
       if (!e.enabled) return false;
       if (options?.provider && e.provider !== options.provider) return false;
+      if (options?.includeCooldown) return true;
       const cd = e.cooldownUntil ? Date.parse(e.cooldownUntil) : 0;
       return cd <= now;
     });
 
-    const chosen = candidates[0];
-    if (!chosen) return null;
-
-    return {
+    return filtered.map((e) => ({
       mode: options?.provider ? 'pinned' : 'auto',
-      provider: chosen.provider,
-      keyId: chosen.id,
-      keyLabel: chosen.label,
+      provider: e.provider,
+      keyId: e.id,
+      keyLabel: e.label,
+      credentials: { ...e.credentials },
+    }));
+  }
+
+  async getDecryptedKeyById(keyId: string): Promise<DecryptedRoutingCandidate> {
+    await this.ensureBootSynced();
+    const entry = this.entries.find((e) => e.id === keyId);
+    if (!entry) {
+      throw new Error(
+        `Bound provider key "${keyId}" is no longer present in the workspace. Re-add it in Keys.`
+      );
+    }
+    return {
+      mode: 'pinned',
+      provider: entry.provider,
+      keyId: entry.id,
+      keyLabel: entry.label,
+      credentials: { ...entry.credentials },
     };
+  }
+
+  markKeyCooldown(keyId: string, reason: string): void {
+    const entry = this.entries.find((e) => e.id === keyId);
+    if (!entry) return;
+    entry.cooldownUntil = new Date(Date.now() + COOLDOWN_MS).toISOString();
+    entry.lastTestStatus = 'error';
+    entry.lastTestMessage = scrubSecretsFromText(reason, entry.credentials);
+    entry.updatedAt = new Date().toISOString();
+  }
+
+  markKeyHealthy(keyId: string): void {
+    const entry = this.entries.find((e) => e.id === keyId);
+    if (!entry) return;
+    entry.cooldownUntil = null;
+    if (entry.lastTestStatus === 'untested') {
+      entry.lastTestStatus = 'ok';
+      entry.lastTestedAt = new Date().toISOString();
+    }
   }
 }
 

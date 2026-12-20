@@ -2,6 +2,17 @@ import net from 'node:net';
 
 export type ProviderId = 'pandastack' | 'vercel-sandbox' | 'upstash-box' | 'modal';
 
+export interface ProviderCapabilities {
+  startStop: boolean;
+  exec: boolean;
+  files: boolean;
+  snapshots: boolean;
+  restore: boolean;
+  fork: boolean;
+  volumes: boolean;
+  updateConfig: boolean;
+}
+
 export interface ProviderFieldSchema {
   key: string;
   label: string;
@@ -18,42 +29,29 @@ export interface ProviderSchema {
   isolation: string;
   authSummary: string;
   defaultBaseUrl?: string;
+  capabilities: ProviderCapabilities;
+  capabilityNotes: string;
   fields: ProviderFieldSchema[];
 }
 
 export const PROVIDERS: ProviderSchema[] = [
   {
-    id: 'pandastack',
-    name: 'PandaStack',
-    isolation: 'Firecracker microVM',
-    authSummary: 'Bearer API key',
-    defaultBaseUrl: 'https://api.pandastack.ai',
-    fields: [
-      {
-        key: 'apiKey',
-        label: 'API Key',
-        placeholder: 'pds_...',
-        required: true,
-        secret: true,
-        inputType: 'password',
-        helper: 'Sent as Authorization: Bearer <key>.',
-      },
-      {
-        key: 'baseUrl',
-        label: 'Custom HTTPS Base URL (optional)',
-        placeholder: 'https://api.pandastack.ai',
-        required: false,
-        secret: false,
-        inputType: 'url',
-        helper: 'Leave blank for default cloud API, or provide a public HTTPS self-hosted URL.',
-      },
-    ],
-  },
-  {
     id: 'vercel-sandbox',
     name: 'Vercel Sandbox',
     isolation: 'Firecracker microVM',
     authSummary: 'Token + Team ID + Project ID',
+    capabilities: {
+      startStop: true,
+      exec: true,
+      files: true,
+      snapshots: true,
+      restore: true,
+      fork: true,
+      volumes: false,
+      updateConfig: true,
+    },
+    capabilityNotes:
+      'Supports full microVM lifecycle, native filesystem API, snapshots, forks, and vCPU updates. Shared volumes are not exposed.',
     fields: [
       {
         key: 'token',
@@ -86,7 +84,19 @@ export const PROVIDERS: ProviderSchema[] = [
     id: 'upstash-box',
     name: 'Upstash Box',
     isolation: 'Docker container',
-    authSummary: 'X-Box-Api-Key header',
+    authSummary: 'Box API Key',
+    capabilities: {
+      startStop: true,
+      exec: true,
+      files: true,
+      snapshots: true,
+      restore: true,
+      fork: true,
+      volumes: false,
+      updateConfig: false,
+    },
+    capabilityNotes:
+      'Supports pause/resume, exec, native files API, snapshots, and snapshot-based restore/fork. Shared volumes and live resize are not supported.',
     fields: [
       {
         key: 'apiKey',
@@ -97,6 +107,15 @@ export const PROVIDERS: ProviderSchema[] = [
         inputType: 'password',
         helper: 'Found in Upstash Console -> Box -> Settings -> Box API Keys.',
       },
+      {
+        key: 'baseUrl',
+        label: 'Custom HTTPS Base URL (optional)',
+        placeholder: 'https://us-east-1.box.upstash.com',
+        required: false,
+        secret: false,
+        inputType: 'url',
+        helper: 'Leave blank for default Upstash Box region endpoint.',
+      },
     ],
   },
   {
@@ -104,6 +123,18 @@ export const PROVIDERS: ProviderSchema[] = [
     name: 'Modal',
     isolation: 'gVisor sandbox',
     authSummary: 'Token ID + Token Secret',
+    capabilities: {
+      startStop: false,
+      exec: true,
+      files: true,
+      snapshots: false,
+      restore: false,
+      fork: false,
+      volumes: true,
+      updateConfig: false,
+    },
+    capabilityNotes:
+      'Supports gVisor sandbox creation, remote exec, remote workspace files, and shared named volumes. Ephemeral sandboxes cannot pause/resume after termination.',
     fields: [
       {
         key: 'tokenId',
@@ -124,6 +155,45 @@ export const PROVIDERS: ProviderSchema[] = [
       },
     ],
   },
+  {
+    id: 'pandastack',
+    name: 'PandaStack',
+    isolation: 'Firecracker microVM',
+    authSummary: 'Bearer API key',
+    defaultBaseUrl: 'https://api.pandastack.ai',
+    capabilities: {
+      startStop: false,
+      exec: true,
+      files: true,
+      snapshots: false,
+      restore: false,
+      fork: false,
+      volumes: false,
+      updateConfig: false,
+    },
+    capabilityNotes:
+      'Uses confirmed PandaStack REST endpoints (/v1/sandboxes create, list, exec, delete) and remote file operations over exec.',
+    fields: [
+      {
+        key: 'apiKey',
+        label: 'API Key',
+        placeholder: 'pds_...',
+        required: true,
+        secret: true,
+        inputType: 'password',
+        helper: 'Sent as Authorization: Bearer <key>.',
+      },
+      {
+        key: 'baseUrl',
+        label: 'Custom HTTPS Base URL (optional)',
+        placeholder: 'https://api.pandastack.ai',
+        required: false,
+        secret: false,
+        inputType: 'url',
+        helper: 'Leave blank for default cloud API, or provide a public HTTPS self-hosted URL.',
+      },
+    ],
+  },
 ];
 
 export const PROVIDER_MAP = new Map<ProviderId, ProviderSchema>(
@@ -140,6 +210,10 @@ export function getProviderSchema(provider: ProviderId): ProviderSchema {
     throw new Error(`Unsupported provider: ${String(provider)}`);
   }
   return found;
+}
+
+export function getProviderCapabilities(provider: ProviderId): ProviderCapabilities {
+  return { ...getProviderSchema(provider).capabilities };
 }
 
 function isPrivateOrBlockedIpv4(ip: string): boolean {
@@ -223,7 +297,6 @@ export function validateCredentials(
     const submitted = typeof rawVal === 'string' ? rawVal.trim() : '';
 
     if (!submitted && existing && existing[field.key] && field.secret) {
-      // Preserve existing secret when left blank during edit
       result[field.key] = existing[field.key];
       continue;
     }

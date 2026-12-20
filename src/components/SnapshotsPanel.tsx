@@ -63,12 +63,26 @@ export function SnapshotsPanel({
       confirmLabel: 'Delete Snapshot',
       destructive: true,
       onConfirm: async () => {
-        await api.deleteSnapshot(snap.id);
+        await api.deleteSnapshot(snap.id, sandbox.name);
         await onRefresh();
         onNotify('info', 'Snapshot deleted', snap.label);
       },
     });
   };
+
+  if (!sandbox.capabilities.snapshots) {
+    return (
+      <div className="border-t border-b border-white/[0.08] py-12 text-center">
+        <Camera className="mx-auto h-6 w-6 text-[#52525b]" />
+        <div className="mt-3 text-sm font-medium text-[#f4f4f5]">
+          Snapshots unavailable on {sandbox.routing.providerName}
+        </div>
+        <p className="mx-auto mt-1 max-w-md text-xs text-[#71717a]">
+          Remote snapshot capture, listing, and restore are supported on Vercel Sandbox and Upstash Box instances.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

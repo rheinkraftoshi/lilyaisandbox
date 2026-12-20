@@ -236,7 +236,19 @@ export function App() {
     const res = await api.createSandbox(payload);
     await loadAll();
     setSelectedName(res.sandbox.name);
-    notify('success', 'Sandbox created', res.sandbox.name);
+    if (res.failoverAttempts && res.failoverAttempts.length > 0) {
+      notify(
+        'info',
+        'Sandbox created via failover',
+        `${res.sandbox.name} provisioned on ${res.sandbox.routing.keyLabel} after ${res.failoverAttempts.length} failed ${res.failoverAttempts.length === 1 ? 'attempt' : 'attempts'}.`
+      );
+    } else {
+      notify(
+        'success',
+        'Sandbox created',
+        `${res.sandbox.name} on ${res.sandbox.routing.providerName}`
+      );
+    }
   };
 
   const handleToggleStatus = useCallback(
@@ -561,10 +573,12 @@ export function App() {
             selectedSandbox={selectedSandbox}
             snapshots={sandboxSnapshots}
             volumes={volumes}
+            keys={keys}
             activeTab={sandboxTab}
             onSelectTab={setSandboxTab}
             onSelectSandbox={(name) => setSelectedName(name)}
             onOpenNewSandbox={openCreateModal}
+            onOpenKeys={() => navigateTo('keys')}
             onOpenPlayground={() => setActiveSection('playground')}
             onToggleStatus={handleToggleStatus}
             onQuickSnapshot={handleQuickSnapshot}
@@ -580,15 +594,21 @@ export function App() {
                 No Sandboxes Available
               </h1>
               <p className="mt-1.5 max-w-md text-sm text-[#a1a1aa]">
-                Create a sandbox workspace to run shell commands and edit files in the Playground.
+                {keys.some((k) => k.enabled)
+                  ? 'Create a remote cloud sandbox to run commands and edit workspace files.'
+                  : 'Connect a Vercel Sandbox, Upstash Box, Modal, or PandaStack key first.'}
               </p>
               <button
                 type="button"
-                onClick={() => openCreateModal('mcp-tool-sandbox')}
+                onClick={() =>
+                  keys.some((k) => k.enabled)
+                    ? openCreateModal('mcp-tool-sandbox')
+                    : navigateTo('keys')
+                }
                 className="mt-5 inline-flex h-10 items-center gap-2 rounded-lg bg-[#f4f4f5] px-4 text-xs font-semibold text-[#0a0b0e] hover:bg-white"
               >
                 <Plus className="h-4 w-4" />
-                New Sandbox
+                {keys.some((k) => k.enabled) ? 'New Sandbox' : 'Add Provider Key'}
               </button>
             </div>
           ) : (
@@ -650,6 +670,11 @@ export function App() {
           initialTemplateId={createTemplateId}
           volumes={volumes}
           keys={keys}
+          providers={providers}
+          onOpenKeys={() => {
+            setCreateModalOpen(false);
+            navigateTo('keys');
+          }}
           onClose={() => setCreateModalOpen(false)}
           onCreate={handleCreateSandbox}
         />

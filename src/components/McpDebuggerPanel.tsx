@@ -18,15 +18,50 @@ type MobileTab = 'request' | 'trace' | 'config';
 
 const TOOL_PRESETS: Record<string, (sbName: string) => Record<string, unknown>> = {
   sandbox_list: () => ({}),
-  sandbox_create: () => ({ name: `mcp-sb-${Math.random().toString(36).slice(2, 5)}`, image: 'node:22' }),
-  sandbox_exec: (sbName) => ({ name: sbName, command: 'node hello.mjs || ls -la' }),
+  sandbox_get: (sbName) => ({ name: sbName }),
+  sandbox_create: () => ({
+    name: `mcp-sb-${Math.random().toString(36).slice(2, 5)}`,
+    image: 'node:22',
+    cpus: 2,
+    memoryMib: 512,
+  }),
+  sandbox_start: (sbName) => ({ name: sbName }),
+  sandbox_stop: (sbName) => ({ name: sbName }),
+  sandbox_fork: (sbName) => ({
+    sourceName: sbName,
+    targetName: `${sbName}-fork`,
+  }),
+  sandbox_update_config: (sbName) => ({
+    name: sbName,
+    cpus: 2,
+    memoryMib: 512,
+  }),
+  sandbox_delete: (sbName) => ({ name: sbName }),
+  sandbox_exec: (sbName) => ({
+    name: sbName,
+    command: 'node hello.mjs || ls -la',
+    timeoutMs: 10000,
+  }),
+  sandbox_list_files: (sbName) => ({ name: sbName, dir: '' }),
   sandbox_read_file: (sbName) => ({ name: sbName, path: 'README.md' }),
   sandbox_write_file: (sbName) => ({
     name: sbName,
     path: 'mcp-note.txt',
     content: 'Written via MCP tools/call\n',
   }),
+  sandbox_mkdir: (sbName) => ({ name: sbName, path: 'src' }),
+  sandbox_delete_file: (sbName) => ({ name: sbName, path: 'mcp-note.txt' }),
+  sandbox_snapshot_list: (sbName) => ({ sandbox: sbName }),
   sandbox_snapshot: (sbName) => ({ name: sbName, label: 'mcp-checkpoint' }),
+  sandbox_snapshot_restore: (sbName) => ({
+    name: sbName,
+    snapshotId: 'snap-id',
+  }),
+  sandbox_snapshot_delete: () => ({ snapshotId: 'snap-id' }),
+  volume_list: () => ({}),
+  volume_create: () => ({ name: 'mcp-data', sizeLimitMib: 512 }),
+  volume_delete: () => ({ name: 'mcp-data' }),
+  router_status: () => ({}),
 };
 
 const EXPORT_SHORT_LABELS: Record<ExportTab, string> = {
@@ -46,7 +81,7 @@ export function McpDebuggerPanel({
   onNotify,
   compact = false,
 }: McpDebuggerPanelProps) {
-  const defaultSandboxName = activeSandbox?.name || 'lily-sandbox';
+  const defaultSandboxName = activeSandbox?.name || 'my-sandbox';
   const [method, setMethod] = useState<'initialize' | 'tools/list' | 'tools/call'>('tools/call');
   const [toolName, setToolName] = useState('sandbox_exec');
   const [argsJson, setArgsJson] = useState(
@@ -80,19 +115,29 @@ export function McpDebuggerPanel({
       }
       const res = await api.callMcp(method, params);
       const durationMs = Math.round(performance.now() - started);
+      const isToolError = Boolean(
+        res.error ||
+          (res.result &&
+            typeof res.result === 'object' &&
+            (res.result as { isError?: boolean }).isError)
+      );
       onAddTrace({
         id: `trace-${Date.now()}`,
         method,
         toolName: method === 'tools/call' ? toolName : undefined,
         request: { jsonrpc: '2.0', method, params },
         response: res,
-        status: res.error ? 'error' : 'ok',
+        status: isToolError ? 'error' : 'ok',
         durationMs,
         timestamp: new Date().toISOString(),
       });
       await onWorkspaceMutated();
       setMobileTab('trace');
-      onNotify('success', `MCP ${method} succeeded`, `${durationMs} ms`);
+      onNotify(
+        isToolError ? 'error' : 'success',
+        isToolError ? `MCP ${method} returned error` : `MCP ${method} succeeded`,
+        `${durationMs} ms`
+      );
     } catch (err) {
       const durationMs = Math.round(performance.now() - started);
       const msg = err instanceof Error ? err.message : String(err);
@@ -114,7 +159,7 @@ export function McpDebuggerPanel({
   };
 
   const exportSnippets = useMemo<Record<ExportTab, { label: string; code: string }>>(() => {
-    const sbName = activeSandbox?.name || 'lily-sandbox';
+    const sbName = activeSandbox?.name || 'my-sandbox';
     const sbImage = activeSandbox?.image || 'node:22';
     const cpus = activeSandbox?.cpus || 2;
     const mem = activeSandbox?.memoryMib || 512;
@@ -128,6 +173,9 @@ export function McpDebuggerPanel({
               lilyaisandbox: {
                 url: mcpEndpoint,
                 transport: 'http',
+                headers: {
+                  Authorization: 'Bearer <session-token>',
+                },
               },
             },
           },
@@ -143,6 +191,9 @@ export function McpDebuggerPanel({
               lilyaisandbox: {
                 type: 'http',
                 url: mcpEndpoint,
+                headers: {
+                  Authorization: 'Bearer <session-token>',
+                },
               },
             },
           },
@@ -154,6 +205,7 @@ export function McpDebuggerPanel({
         label: 'HTTP JSON-RPC',
         code: `curl -X POST ${mcpEndpoint} \\
   -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer <session-token>" \\
   -d '{
     "jsonrpc": "2.0",
     "id": 1,

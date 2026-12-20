@@ -16,7 +16,7 @@ const QUICK_COMMANDS = [
   'node hello.mjs',
   'ls -la',
   'env | sort',
-  'echo $DEMO_TOKEN',
+  'uname -a',
 ];
 
 export function PlaygroundView({

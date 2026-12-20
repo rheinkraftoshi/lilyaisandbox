@@ -14,13 +14,7 @@ export const STARTER_TEMPLATES: StarterTemplate[] = [
       NODE_ENV: 'sandbox',
       MCP_TRANSPORT: 'http-jsonrpc',
     },
-    secrets: [
-      {
-        key: 'AGENT_API_KEY',
-        value: 'msb_agent_key_4f8c',
-        allowHosts: ['api.openai.com'],
-      },
-    ],
+    secrets: [],
     files: [
       {
         path: 'README.md',
@@ -73,7 +67,7 @@ console.log('CPUs visible:', os.cpus().length);
     cpus: 2,
     memoryMib: 1024,
     suggestedName: 'py-eval-sandbox',
-    defaultCommand: 'python3 eval.py || node -e "console.log(\'Python fallback check\')"',
+    defaultCommand: 'python3 eval.py',
     env: {
       PYTHONUNBUFFERED: '1',
     },

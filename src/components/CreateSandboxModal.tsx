@@ -1,12 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { STARTER_TEMPLATES } from '../templates';
-import type { MaskedKeyEntry, SandboxSecret, VolumeRecord } from '../types';
+import type {
+  MaskedKeyEntry,
+  ProviderSchema,
+  SandboxSecret,
+  VolumeRecord,
+} from '../types';
 
 interface CreateSandboxModalProps {
   initialTemplateId?: string;
   volumes: VolumeRecord[];
   keys: MaskedKeyEntry[];
+  providers: ProviderSchema[];
+  onOpenKeys: () => void;
   onClose: () => void;
   onCreate: (payload: {
     name: string;
@@ -27,6 +34,8 @@ export function CreateSandboxModal({
   initialTemplateId,
   volumes,
   keys,
+  providers,
+  onOpenKeys,
   onClose,
   onCreate,
 }: CreateSandboxModalProps) {
@@ -307,31 +316,56 @@ export function CreateSandboxModal({
             </div>
           </div>
 
-          {enabledKeys.length > 0 && (
-            <div className="border-t border-white/[0.08] pt-4">
-              <label
-                htmlFor="routing-key-select"
-                className="mb-1.5 block text-xs font-medium text-[#a1a1aa]"
-              >
-                Routing Target
-              </label>
-              <select
-                id="routing-key-select"
-                value={routingKeyId}
-                onChange={(e) => setRoutingKeyId(e.target.value)}
-                className="h-10 w-full rounded-lg border border-white/[0.12] bg-[#12141a] px-3 text-xs text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none sm:h-9"
-              >
-                <option value="">
-                  Auto (failover order: {enabledKeys[0].label})
-                </option>
-                {enabledKeys.map((k) => (
-                  <option key={k.id} value={k.id}>
-                    {k.label} ({k.providerName} · {k.maskedHint})
+          <div className="border-t border-white/[0.08] pt-4">
+            <label
+              htmlFor="routing-key-select"
+              className="mb-1.5 block text-xs font-medium text-[#a1a1aa]"
+            >
+              Routing Target
+            </label>
+            {enabledKeys.length === 0 ? (
+              <div className="flex flex-col gap-2.5 rounded-lg border border-amber-500/30 bg-amber-950/20 px-3 py-2.5 text-xs text-amber-200 sm:flex-row sm:items-center sm:justify-between">
+                <span>
+                  No enabled provider key configured. Add a Vercel Sandbox, Upstash Box, Modal, or PandaStack key to provision a real sandbox.
+                </span>
+                <button
+                  type="button"
+                  onClick={onOpenKeys}
+                  className="h-8 shrink-0 rounded-md bg-[#f4f4f5] px-3 text-xs font-semibold text-[#0a0b0e] hover:bg-white whitespace-nowrap"
+                >
+                  Open Keys
+                </button>
+              </div>
+            ) : (
+              <>
+                <select
+                  id="routing-key-select"
+                  value={routingKeyId}
+                  onChange={(e) => setRoutingKeyId(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-white/[0.12] bg-[#12141a] px-3 text-xs text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none sm:h-9"
+                >
+                  <option value="">
+                    Auto (failover order: {enabledKeys[0].label})
                   </option>
-                ))}
-              </select>
-            </div>
-          )}
+                  {enabledKeys.map((k) => (
+                    <option key={k.id} value={k.id}>
+                      {k.label} ({k.providerName} · {k.maskedHint})
+                    </option>
+                  ))}
+                </select>
+                {(() => {
+                  const chosen =
+                    enabledKeys.find((k) => k.id === routingKeyId) ?? enabledKeys[0];
+                  const schema = providers.find((p) => p.id === chosen?.provider);
+                  return schema ? (
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-[#71717a]">
+                      {schema.capabilityNotes}
+                    </p>
+                  ) : null;
+                })()}
+              </>
+            )}
+          </div>
 
           {volumes.length > 0 && (
             <div className="border-t border-white/[0.08] pt-4">
@@ -370,10 +404,10 @@ export function CreateSandboxModal({
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || enabledKeys.length === 0}
               className="h-10 rounded-lg bg-[#f4f4f5] px-4 text-xs font-semibold text-[#0a0b0e] hover:bg-white whitespace-nowrap shrink-0 disabled:opacity-50 sm:h-9"
             >
-              {submitting ? 'Creating...' : 'Create Sandbox'}
+              {submitting ? 'Provisioning...' : 'Create Sandbox'}
             </button>
           </div>
         </form>

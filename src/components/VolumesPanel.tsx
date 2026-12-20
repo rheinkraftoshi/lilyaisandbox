@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { HardDrive, Search, Trash2 } from 'lucide-react';
 import { api } from '../api';
-import type { ConfirmState, VolumeRecord } from '../types';
+import type { ConfirmState, MaskedKeyEntry, VolumeRecord } from '../types';
 
 interface VolumesPanelProps {
   volumes: VolumeRecord[];
+  keys: MaskedKeyEntry[];
   onRefresh: () => Promise<void>;
   onNotify: (tone: 'success' | 'error' | 'info', title: string, detail?: string) => void;
   onConfirm: (state: ConfirmState) => void;
@@ -18,6 +19,7 @@ function formatBytes(bytes: number): string {
 
 export function VolumesPanel({
   volumes,
+  keys,
   onRefresh,
   onNotify,
   onConfirm,
@@ -26,6 +28,7 @@ export function VolumesPanel({
   const [sizeLimitMib, setSizeLimitMib] = useState(512);
   const [filter, setFilter] = useState('');
   const [creating, setCreating] = useState(false);
+  const hasModalKey = keys.some((k) => k.enabled && k.provider === 'modal');
 
   const filteredVolumes = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -69,7 +72,7 @@ export function VolumesPanel({
         <div>
           <h2 className="text-sm font-semibold text-[#f4f4f5]">Persistent Volumes</h2>
           <p className="mt-1 text-xs text-[#71717a]">
-            Shared directories mounted at{' '}
+            Remote persistent volumes backed by Modal and mounted at{' '}
             <code className="text-[#a1a1aa]">/workspace/volumes/&lt;name&gt;</code>.
           </p>
         </div>
@@ -108,13 +111,18 @@ export function VolumesPanel({
           />
           <button
             type="submit"
-            disabled={creating}
+            disabled={creating || !hasModalKey}
             className="h-10 flex-1 rounded-lg bg-[#f4f4f5] px-4 text-xs font-semibold text-[#0a0b0e] transition-colors hover:bg-white whitespace-nowrap shrink-0 disabled:opacity-50 sm:h-9 sm:flex-initial"
           >
             {creating ? 'Creating...' : 'Create Volume'}
           </button>
         </div>
       </form>
+      {!hasModalKey && (
+        <p className="text-xs text-amber-300/90">
+          Add and enable a Modal key in Keys to create or delete persistent shared volumes.
+        </p>
+      )}
 
       {filteredVolumes.length === 0 ? (
         <div className="border-t border-white/[0.08] py-12 text-center">

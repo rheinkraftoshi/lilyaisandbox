@@ -130,6 +130,11 @@ export function ConfigSecretsPanel({
       {/* Compute Resources */}
       <section className="border-t border-white/[0.08] pt-6">
         <h3 className="text-xs font-semibold text-[#f4f4f5]">Compute</h3>
+        <p className="mt-1 text-xs text-[#71717a]">
+          {sandbox.capabilities.updateConfig
+            ? `${sandbox.routing.providerName} supports updating vCPUs; memory is fixed by the provider tier.`
+            : `${sandbox.routing.providerName} does not support live CPU or memory resizing after creation.`}
+        </p>
         <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div>
             <label className="mb-1.5 block text-xs text-[#a1a1aa]">vCPUs</label>
@@ -137,9 +142,10 @@ export function ConfigSecretsPanel({
               type="number"
               min={1}
               max={8}
+              disabled={!sandbox.capabilities.updateConfig}
               value={cpus}
               onChange={(e) => setCpus(Number(e.target.value))}
-              className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#12141a] px-3 font-mono text-sm text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none sm:h-9"
+              className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#12141a] px-3 font-mono text-sm text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none disabled:opacity-50 sm:h-9"
             />
           </div>
           <div>
@@ -151,9 +157,10 @@ export function ConfigSecretsPanel({
               min={128}
               max={4096}
               step={128}
+              disabled
               value={memoryMib}
               onChange={(e) => setMemoryMib(Number(e.target.value))}
-              className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#12141a] px-3 font-mono text-sm text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none sm:h-9"
+              className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#12141a] px-3 font-mono text-sm text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none disabled:opacity-50 sm:h-9"
             />
           </div>
           <div>
@@ -247,7 +254,7 @@ export function ConfigSecretsPanel({
           <div>
             <h3 className="text-xs font-semibold text-[#f4f4f5]">Secrets</h3>
             <p className="mt-0.5 text-xs text-[#71717a]">
-              Masked and replaced with <code className="text-[#a1a1aa]">[REDACTED:KEY]</code> in command output.
+              Held in server memory only (never written to disk) and replaced with <code className="text-[#a1a1aa]">[REDACTED:KEY]</code> in command output.
             </p>
           </div>
           <button

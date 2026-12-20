@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { authManager, requireAuth } from './server/auth.ts';
 import { keyManager } from './server/keyManager.ts';
+import { invokeMcpTool, listMcpTools } from './server/mcp.ts';
 import { sandboxManager } from './server/sandboxManager.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -24,8 +25,8 @@ function sendError(res: Response, err: unknown, status = 400): void {
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({
     status: 'ok',
-    runtime: 'nodejs-isolated-process',
-    kvmAvailable: false,
+    runtime: 'multi-provider-remote',
+    localHostShell: false,
   });
 });
 
@@ -154,13 +155,10 @@ app.get('/api/sandboxes', async (_req: Request, res: Response) => {
 app.post('/api/sandboxes', async (req: Request, res: Response) => {
   try {
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const keyId = typeof body.routingKeyId === 'string' && body.routingKeyId ? body.routingKeyId : undefined;
-    const selectedRouting = await keyManager.selectRoutingKey({ keyId });
-    const sandbox = await sandboxManager.createSandbox({
-      ...(body as Parameters<typeof sandboxManager.createSandbox>[0]),
-      routing: selectedRouting ?? undefined,
-    });
-    res.status(201).json({ sandbox });
+    const created = await sandboxManager.createSandbox(
+      body as Parameters<typeof sandboxManager.createSandbox>[0]
+    );
+    res.status(201).json(created);
   } catch (err) {
     sendError(res, err, 400);
   }
@@ -323,14 +321,15 @@ app.post('/api/sandboxes/:name/snapshots/:id/restore', async (req: Request, res:
 
 app.delete('/api/snapshots/:id', async (req: Request, res: Response) => {
   try {
-    await sandboxManager.deleteSnapshot(String(req.params.id));
+    const sandboxName = typeof req.query.sandbox === 'string' ? req.query.sandbox : undefined;
+    await sandboxManager.deleteSnapshot(String(req.params.id), sandboxName);
     res.json({ deleted: true });
   } catch (err) {
     sendError(res, err, 400);
   }
 });
 
-// Volumes
+// Volumes (Modal persistent shared volumes)
 app.get('/api/volumes', async (_req: Request, res: Response) => {
   try {
     const volumes = await sandboxManager.listVolumes();
@@ -344,7 +343,11 @@ app.post('/api/volumes', async (req: Request, res: Response) => {
   try {
     const name = String(req.body?.name ?? '');
     const sizeLimitMib = req.body?.sizeLimitMib ? Number(req.body.sizeLimitMib) : 512;
-    const volume = await sandboxManager.createVolume(name, sizeLimitMib);
+    const routingKeyId =
+      typeof req.body?.routingKeyId === 'string' && req.body.routingKeyId
+        ? req.body.routingKeyId
+        : undefined;
+    const volume = await sandboxManager.createVolume(name, sizeLimitMib, routingKeyId);
     res.status(201).json({ volume });
   } catch (err) {
     sendError(res, err, 400);
@@ -360,20 +363,59 @@ app.delete('/api/volumes/:name', async (req: Request, res: Response) => {
   }
 });
 
-// MCP JSON-RPC Endpoint
+// MCP JSON-RPC 2.0 Endpoint (exposes all sandbox, filesystem, snapshot, volume, and router tools)
 app.post('/api/mcp', async (req: Request, res: Response) => {
-  const { id = null, method, params = {} } = req.body ?? {};
+  const body = (req.body ?? {}) as {
+    jsonrpc?: string;
+    id?: string | number | null;
+    method?: unknown;
+    params?: Record<string, unknown>;
+  };
+  const hasId = Object.prototype.hasOwnProperty.call(body, 'id') && body.id !== undefined;
+  const id = body.id ?? null;
+  const method = typeof body.method === 'string' ? body.method : '';
+  const params =
+    body.params && typeof body.params === 'object' && !Array.isArray(body.params)
+      ? body.params
+      : {};
+
+  // Handle JSON-RPC notifications (no id, no response body)
+  if (!hasId && method.startsWith('notifications/')) {
+    res.status(204).end();
+    return;
+  }
+
+  if (!method) {
+    res.status(400).json({
+      jsonrpc: '2.0',
+      id,
+      error: { code: -32600, message: 'Invalid Request: missing method.' },
+    });
+    return;
+  }
+
   try {
     if (method === 'initialize') {
+      const requestedVersion =
+        typeof params.protocolVersion === 'string' && params.protocolVersion.trim()
+          ? params.protocolVersion.trim()
+          : '2024-11-05';
       res.json({
         jsonrpc: '2.0',
         id,
         result: {
-          protocolVersion: '2024-11-05',
-          serverInfo: { name: 'lilyaisandbox-mcp', version: '0.8.6' },
-          capabilities: { tools: {} },
+          protocolVersion: requestedVersion,
+          serverInfo: { name: 'lilyaisandbox-mcp', version: '1.0.0' },
+          capabilities: {
+            tools: { listChanged: false },
+          },
         },
       });
+      return;
+    }
+
+    if (method === 'ping') {
+      res.json({ jsonrpc: '2.0', id, result: {} });
       return;
     }
 
@@ -382,116 +424,31 @@ app.post('/api/mcp', async (req: Request, res: Response) => {
         jsonrpc: '2.0',
         id,
         result: {
-          tools: [
-            {
-              name: 'sandbox_list',
-              description: 'List active and stopped sandboxes',
-              inputSchema: { type: 'object', properties: {} },
-            },
-            {
-              name: 'sandbox_create',
-              description: 'Create a new sandbox workspace',
-              inputSchema: {
-                type: 'object',
-                required: ['name'],
-                properties: {
-                  name: { type: 'string' },
-                  image: { type: 'string' },
-                },
-              },
-            },
-            {
-              name: 'sandbox_exec',
-              description: 'Execute a shell command inside a running sandbox',
-              inputSchema: {
-                type: 'object',
-                required: ['name', 'command'],
-                properties: {
-                  name: { type: 'string' },
-                  command: { type: 'string' },
-                },
-              },
-            },
-            {
-              name: 'sandbox_read_file',
-              description: 'Read a file from a sandbox workspace',
-              inputSchema: {
-                type: 'object',
-                required: ['name', 'path'],
-                properties: {
-                  name: { type: 'string' },
-                  path: { type: 'string' },
-                },
-              },
-            },
-            {
-              name: 'sandbox_write_file',
-              description: 'Write a file inside a sandbox workspace',
-              inputSchema: {
-                type: 'object',
-                required: ['name', 'path', 'content'],
-                properties: {
-                  name: { type: 'string' },
-                  path: { type: 'string' },
-                  content: { type: 'string' },
-                },
-              },
-            },
-            {
-              name: 'sandbox_snapshot',
-              description: 'Capture a filesystem snapshot of a sandbox workspace',
-              inputSchema: {
-                type: 'object',
-                required: ['name'],
-                properties: {
-                  name: { type: 'string' },
-                  label: { type: 'string' },
-                },
-              },
-            },
-          ],
+          tools: listMcpTools(),
         },
       });
       return;
     }
 
     if (method === 'tools/call') {
-      const toolName = String(params.name ?? '');
-      const args = (params.arguments ?? {}) as Record<string, unknown>;
-      let payload: unknown;
-
-      if (toolName === 'sandbox_list') {
-        payload = await sandboxManager.listSandboxes();
-      } else if (toolName === 'sandbox_create') {
-        const selectedRouting = await keyManager.selectRoutingKey();
-        payload = await sandboxManager.createSandbox({
-          name: String(args.name ?? ''),
-          image: args.image ? String(args.image) : undefined,
-          routing: selectedRouting ?? undefined,
+      const toolName = typeof params.name === 'string' ? params.name.trim() : '';
+      if (!toolName) {
+        res.status(400).json({
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32602, message: 'Invalid params: tool "name" is required.' },
         });
-      } else if (toolName === 'sandbox_exec') {
-        payload = await sandboxManager.execInSandbox(
-          String(args.name ?? ''),
-          String(args.command ?? '')
-        );
-      } else if (toolName === 'sandbox_read_file') {
-        payload = await sandboxManager.readFile(
-          String(args.name ?? ''),
-          String(args.path ?? '')
-        );
-      } else if (toolName === 'sandbox_write_file') {
-        await sandboxManager.writeFile(
-          String(args.name ?? ''),
-          String(args.path ?? ''),
-          String(args.content ?? '')
-        );
-        payload = { saved: true };
-      } else if (toolName === 'sandbox_snapshot') {
-        payload = await sandboxManager.createSnapshot(
-          String(args.name ?? ''),
-          args.label ? String(args.label) : undefined
-        );
-      } else {
+        return;
+      }
+
+      const rawArgs = params.arguments;
+      const args =
+        rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)
+          ? (rawArgs as Record<string, unknown>)
+          : {};
+
+      const outcome = await invokeMcpTool(toolName, args);
+      if (!outcome.found) {
         res.status(400).json({
           jsonrpc: '2.0',
           id,
@@ -504,7 +461,9 @@ app.post('/api/mcp', async (req: Request, res: Response) => {
         jsonrpc: '2.0',
         id,
         result: {
-          content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
+          content: [{ type: 'text', text: JSON.stringify(outcome.payload, null, 2) }],
+          structuredContent: outcome.payload,
+          isError: outcome.isError,
         },
       });
       return;
@@ -513,14 +472,14 @@ app.post('/api/mcp', async (req: Request, res: Response) => {
     res.status(400).json({
       jsonrpc: '2.0',
       id,
-      error: { code: -32601, message: `Method not found: ${String(method)}` },
+      error: { code: -32601, message: `Method not found: ${method}` },
     });
   } catch (err) {
-    res.status(400).json({
+    res.status(500).json({
       jsonrpc: '2.0',
       id,
       error: {
-        code: -32000,
+        code: -32603,
         message: err instanceof Error ? err.message : String(err),
       },
     });

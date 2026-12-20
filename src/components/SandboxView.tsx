@@ -19,6 +19,7 @@ import { SnapshotsPanel } from './SnapshotsPanel';
 import { VolumesPanel } from './VolumesPanel';
 import type {
   ConfirmState,
+  MaskedKeyEntry,
   SandboxRecord,
   SnapshotRecord,
   VolumeRecord,
@@ -31,10 +32,12 @@ interface SandboxViewProps {
   selectedSandbox: SandboxRecord | null;
   snapshots: SnapshotRecord[];
   volumes: VolumeRecord[];
+  keys: MaskedKeyEntry[];
   activeTab: SandboxTab;
   onSelectTab: (tab: SandboxTab) => void;
   onSelectSandbox: (name: string) => void;
   onOpenNewSandbox: (templateId?: string) => void;
+  onOpenKeys: () => void;
   onOpenPlayground: () => void;
   onToggleStatus: (name: string, currentStatus: SandboxRecord['status']) => Promise<void>;
   onQuickSnapshot: () => Promise<void>;
@@ -55,10 +58,12 @@ export function SandboxView({
   selectedSandbox,
   snapshots,
   volumes,
+  keys,
   activeTab,
   onSelectTab,
   onSelectSandbox,
   onOpenNewSandbox,
+  onOpenKeys,
   onOpenPlayground,
   onToggleStatus,
   onQuickSnapshot,
@@ -153,22 +158,25 @@ export function SandboxView({
   };
 
   if (sandboxes.length === 0) {
+    const hasEnabledKey = keys.some((k) => k.enabled);
     return (
       <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col items-center justify-center px-4 py-20 text-center sm:px-6">
         <Terminal className="h-8 w-8 text-[#71717a]" />
         <h1 className="mt-4 text-2xl font-bold tracking-tight text-[#f4f4f5]">
-          Create your first sandbox
+          {hasEnabledKey ? 'Create your first cloud sandbox' : 'Connect a provider key first'}
         </h1>
         <p className="mt-2 max-w-md text-sm text-[#a1a1aa]">
-          Set up an isolated workspace to run commands, manage secrets, take snapshots, and connect MCP agents.
+          {hasEnabledKey
+            ? 'Provision a real isolated microVM or container using your enabled provider keys with automatic failover.'
+            : 'No local host shell or mock sandboxes are seeded. Add a Vercel Sandbox, Upstash Box, Modal, or PandaStack key in Keys to run real isolated sandboxes.'}
         </p>
         <button
           type="button"
-          onClick={() => onOpenNewSandbox('mcp-tool-sandbox')}
+          onClick={() => (hasEnabledKey ? onOpenNewSandbox('mcp-tool-sandbox') : onOpenKeys())}
           className="mt-6 inline-flex h-11 items-center gap-2 rounded-lg bg-[#f4f4f5] px-5 text-sm font-semibold text-[#0a0b0e] transition-colors hover:bg-white sm:h-10"
         >
           <Plus className="h-4 w-4" />
-          New Sandbox
+          {hasEnabledKey ? 'New Sandbox' : 'Add Provider Key'}
         </button>
       </div>
     );
@@ -237,27 +245,35 @@ export function SandboxView({
                       className={
                         sb.status === 'running'
                           ? 'text-emerald-400'
-                          : 'text-amber-400'
+                          : sb.status === 'error'
+                            ? 'text-red-400'
+                            : 'text-amber-400'
                       }
                     >
-                      {sb.status === 'running' ? 'Running' : 'Stopped'}
+                      {sb.status === 'running'
+                        ? 'Running'
+                        : sb.status === 'error'
+                          ? 'Error'
+                          : 'Stopped'}
                     </span>
                   </div>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void onToggleStatus(sb.name, sb.status)}
-                  aria-label={
-                    sb.status === 'running' ? `Stop ${sb.name}` : `Start ${sb.name}`
-                  }
-                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#a1a1aa] opacity-80 transition-colors hover:bg-white/[0.08] hover:text-[#f4f4f5] hover:opacity-100"
-                >
-                  {sb.status === 'running' ? (
-                    <Square className="h-3 w-3 text-amber-400" />
-                  ) : (
-                    <Play className="h-3 w-3 text-emerald-400" />
-                  )}
-                </button>
+                {sb.capabilities.startStop && (
+                  <button
+                    type="button"
+                    onClick={() => void onToggleStatus(sb.name, sb.status)}
+                    aria-label={
+                      sb.status === 'running' ? `Stop ${sb.name}` : `Start ${sb.name}`
+                    }
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#a1a1aa] opacity-80 transition-colors hover:bg-white/[0.08] hover:text-[#f4f4f5] hover:opacity-100"
+                  >
+                    {sb.status === 'running' ? (
+                      <Square className="h-3 w-3 text-amber-400" />
+                    ) : (
+                      <Play className="h-3 w-3 text-emerald-400" />
+                    )}
+                  </button>
+                )}
               </div>
             );
           })}
@@ -307,22 +323,32 @@ export function SandboxView({
             <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
               <div className="min-w-0">
                 <div className="flex items-center gap-2 text-xs text-[#71717a]">
-                  <span>Sandbox</span>
+                  <span>{selectedSandbox.routing.providerName}</span>
                   <span aria-hidden="true">/</span>
                   <span
                     className={
                       selectedSandbox.status === 'running'
                         ? 'font-medium text-emerald-400'
-                        : 'font-medium text-amber-400'
+                        : selectedSandbox.status === 'error'
+                          ? 'font-medium text-red-400'
+                          : 'font-medium text-amber-400'
                     }
                   >
-                    {selectedSandbox.status === 'running' ? 'Running' : 'Stopped'}
+                    {selectedSandbox.status === 'running'
+                      ? 'Running'
+                      : selectedSandbox.status === 'error'
+                        ? 'Error'
+                        : 'Stopped'}
                   </span>
                 </div>
                 <h1 className="mt-1 truncate font-mono text-2xl font-bold tracking-tight text-[#f4f4f5] sm:text-3xl">
                   {selectedSandbox.name}
                 </h1>
                 <p className="mt-1.5 font-mono text-xs text-[#a1a1aa] tabular-nums">
+                  {selectedSandbox.routing.isolation}
+                  <span className="mx-2 text-[#52525b]" aria-hidden="true">
+                    ·
+                  </span>
                   {selectedSandbox.image}
                   <span className="mx-2 text-[#52525b]" aria-hidden="true">
                     ·
@@ -338,6 +364,11 @@ export function SandboxView({
                   {selectedSandbox.execCount}{' '}
                   {selectedSandbox.execCount === 1 ? 'run' : 'runs'}
                 </p>
+                {selectedSandbox.statusMessage && (
+                  <p className="mt-1.5 text-xs text-red-400">
+                    {selectedSandbox.statusMessage}
+                  </p>
+                )}
               </div>
 
               {/* Action Hierarchy: 1 Primary CTA + 1 State Control + Overflow Menu */}
@@ -351,25 +382,27 @@ export function SandboxView({
                   Playground
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    void onToggleStatus(selectedSandbox.name, selectedSandbox.status)
-                  }
-                  className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-transparent px-3.5 text-xs font-medium text-[#f4f4f5] transition-colors hover:bg-[#181b23] whitespace-nowrap sm:h-9"
-                >
-                  {selectedSandbox.status === 'running' ? (
-                    <>
-                      <Square className="h-3.5 w-3.5 text-amber-400" />
-                      Stop
-                    </>
-                  ) : (
-                    <>
-                      <Play className="h-3.5 w-3.5 text-emerald-400" />
-                      Start
-                    </>
-                  )}
-                </button>
+                {selectedSandbox.capabilities.startStop && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void onToggleStatus(selectedSandbox.name, selectedSandbox.status)
+                    }
+                    className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-transparent px-3.5 text-xs font-medium text-[#f4f4f5] transition-colors hover:bg-[#181b23] whitespace-nowrap sm:h-9"
+                  >
+                    {selectedSandbox.status === 'running' ? (
+                      <>
+                        <Square className="h-3.5 w-3.5 text-amber-400" />
+                        Stop
+                      </>
+                    ) : (
+                      <>
+                        <Play className="h-3.5 w-3.5 text-emerald-400" />
+                        Start
+                      </>
+                    )}
+                  </button>
+                )}
 
                 <div className="relative" ref={actionsMenuRef}>
                   <button
@@ -397,23 +430,25 @@ export function SandboxView({
                       </button>
                       <button
                         type="button"
+                        disabled={!selectedSandbox.capabilities.fork}
                         onClick={() => {
                           setActionsMenuOpen(false);
                           onSelectTab('overview');
                           setForkOpen(true);
                         }}
-                        className="flex h-9 w-full items-center gap-2.5 rounded-lg px-3 text-left text-xs font-medium text-[#f4f4f5] hover:bg-[#181b23]"
+                        className="flex h-9 w-full items-center gap-2.5 rounded-lg px-3 text-left text-xs font-medium text-[#f4f4f5] hover:bg-[#181b23] disabled:opacity-40"
                       >
                         <GitFork className="h-3.5 w-3.5 text-[#a1a1aa]" />
                         Fork Sandbox
                       </button>
                       <button
                         type="button"
+                        disabled={!selectedSandbox.capabilities.snapshots}
                         onClick={() => {
                           setActionsMenuOpen(false);
                           void handleCaptureSnapshot();
                         }}
-                        className="flex h-9 w-full items-center gap-2.5 rounded-lg px-3 text-left text-xs font-medium text-[#f4f4f5] hover:bg-[#181b23]"
+                        className="flex h-9 w-full items-center gap-2.5 rounded-lg px-3 text-left text-xs font-medium text-[#f4f4f5] hover:bg-[#181b23] disabled:opacity-40"
                       >
                         <Camera className="h-3.5 w-3.5 text-[#a1a1aa]" />
                         Snapshot Now
@@ -532,20 +567,26 @@ export function SandboxView({
                       </dd>
                     </div>
                     <div className="flex items-center justify-between gap-4 py-3">
-                      <dt className="text-[#71717a]">Runtime mode</dt>
-                      <dd className="text-[#f4f4f5]">Isolated process</dd>
+                      <dt className="text-[#71717a]">Provider</dt>
+                      <dd className="truncate text-[#f4f4f5]">
+                        {selectedSandbox.routing.providerName} · {selectedSandbox.routing.isolation}
+                      </dd>
                     </div>
-                    {selectedSandbox.routing && (
-                      <div className="flex items-center justify-between gap-4 py-3">
-                        <dt className="text-[#71717a]">Routing key</dt>
-                        <dd className="truncate font-mono text-[#f4f4f5]">
-                          {selectedSandbox.routing.keyLabel}{' '}
-                          <span className="text-[#71717a]">
-                            ({selectedSandbox.routing.mode})
-                          </span>
-                        </dd>
-                      </div>
-                    )}
+                    <div className="flex items-center justify-between gap-4 py-3">
+                      <dt className="text-[#71717a]">Remote ID</dt>
+                      <dd className="truncate font-mono text-[#f4f4f5]">
+                        {selectedSandbox.remoteId}
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-4 py-3">
+                      <dt className="text-[#71717a]">Routing key</dt>
+                      <dd className="truncate font-mono text-[#f4f4f5]">
+                        {selectedSandbox.routing.keyLabel}{' '}
+                        <span className="text-[#71717a]">
+                          ({selectedSandbox.routing.mode})
+                        </span>
+                      </dd>
+                    </div>
                     {selectedSandbox.parentSandbox && (
                       <div className="flex items-center justify-between gap-4 py-3">
                         <dt className="text-[#71717a]">Forked from</dt>
@@ -597,8 +638,8 @@ export function SandboxView({
                     <button
                       type="button"
                       onClick={() => void handleCaptureSnapshot()}
-                      disabled={snapshotting}
-                      className="flex min-h-[52px] w-full items-center justify-between gap-3 py-3 text-left transition-colors hover:bg-white/[0.02] disabled:opacity-50"
+                      disabled={snapshotting || !selectedSandbox.capabilities.snapshots}
+                      className="flex min-h-[52px] w-full items-center justify-between gap-3 py-3 text-left transition-colors hover:bg-white/[0.02] disabled:opacity-40"
                     >
                       <div className="flex min-w-0 items-center gap-3">
                         <Camera className="h-4 w-4 shrink-0 text-[#a1a1aa]" />
@@ -609,7 +650,9 @@ export function SandboxView({
                               : 'Capture snapshot'}
                           </div>
                           <div className="text-xs text-[#71717a]">
-                            Save a restore point of /workspace
+                            {selectedSandbox.capabilities.snapshots
+                              ? 'Save a remote restore point'
+                              : `Not supported by ${selectedSandbox.routing.providerName}`}
                           </div>
                         </div>
                       </div>
@@ -628,8 +671,9 @@ export function SandboxView({
                             Manage volumes
                           </div>
                           <div className="text-xs text-[#71717a]">
-                            {volumes.length} persistent{' '}
-                            {volumes.length === 1 ? 'volume' : 'volumes'}
+                            {selectedSandbox.capabilities.volumes
+                              ? `${volumes.length} persistent ${volumes.length === 1 ? 'volume' : 'volumes'}`
+                              : 'Modal persistent volumes'}
                           </div>
                         </div>
                       </div>
@@ -638,8 +682,9 @@ export function SandboxView({
 
                     <button
                       type="button"
+                      disabled={!selectedSandbox.capabilities.fork}
                       onClick={() => setForkOpen((v) => !v)}
-                      className="flex min-h-[52px] w-full items-center justify-between gap-3 py-3 text-left transition-colors hover:bg-white/[0.02]"
+                      className="flex min-h-[52px] w-full items-center justify-between gap-3 py-3 text-left transition-colors hover:bg-white/[0.02] disabled:opacity-40"
                     >
                       <div className="flex min-w-0 items-center gap-3">
                         <GitFork className="h-4 w-4 shrink-0 text-[#a1a1aa]" />
@@ -648,7 +693,9 @@ export function SandboxView({
                             Fork sandbox
                           </div>
                           <div className="text-xs text-[#71717a]">
-                            Clone files and config into a new instance
+                            {selectedSandbox.capabilities.fork
+                              ? 'Clone files and config into a new remote instance'
+                              : `Not supported by ${selectedSandbox.routing.providerName}`}
                           </div>
                         </div>
                       </div>
@@ -730,6 +777,7 @@ export function SandboxView({
           {activeTab === 'volumes' && (
             <VolumesPanel
               volumes={volumes}
+              keys={keys}
               onRefresh={onRefresh}
               onNotify={onNotify}
               onConfirm={onConfirm}

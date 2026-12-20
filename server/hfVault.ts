@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 
 export const VAULT_FILE_PATH = 'keys-vault.enc.json';
-const VAULT_VERSION = 1;
+const VAULT_VERSION = 2;
 const SAFE_REPO_RE = /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/;
 const SAFE_BRANCH_RE = /^[a-zA-Z0-9._/-]{1,64}$/;
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -13,6 +13,11 @@ export interface EncryptedVaultEnvelope {
   authTag: string;
   ciphertext: string;
   updatedAt: string;
+}
+
+export interface VaultDocument<K = unknown, B = unknown> {
+  keys: K[];
+  bindings: B[];
 }
 
 export interface VaultConfigStatus {
@@ -100,8 +105,6 @@ export function parseDatasetRepoInput(
     const name = parts[2].replace(/\.git$/i, '');
     repo = `${owner}/${name}`;
 
-    // If URL includes /tree/<branch>, /blob/<branch>/..., /raw/<branch>/..., or /resolve/<branch>/...
-    // use that branch when HF_DATASET_BRANCH wasn't explicitly set.
     const urlRefKind = parts[3];
     if (
       !explicitBranch?.trim() &&
@@ -181,7 +184,6 @@ function assertValidRepoAndBranch(repo: string, branch: string): void {
 }
 
 function deriveAesKey(masterKey: string): Buffer {
-  // Accept raw 32-byte base64 key if provided, otherwise derive 32 bytes with scrypt
   try {
     const asBytes = Buffer.from(masterKey, 'base64');
     if (asBytes.length === 32 && asBytes.toString('base64') === masterKey) {
@@ -269,8 +271,8 @@ export async function assertDatasetRepoIsPrivate(repo: string, token: string): P
   }
 }
 
-export async function pullEncryptedVault<T>(): Promise<{
-  entries: T[];
+export async function pullEncryptedVaultDocument<K, B>(): Promise<{
+  document: VaultDocument<K, B>;
   updatedAt: string | null;
   exists: boolean;
 }> {
@@ -288,7 +290,7 @@ export async function pullEncryptedVault<T>(): Promise<{
   });
 
   if (res.status === 404) {
-    return { entries: [], updatedAt: null, exists: false };
+    return { document: { keys: [], bindings: [] }, updatedAt: null, exists: false };
   }
   if (!res.ok) {
     throw new Error(`Failed to read vault from Hugging Face (${res.status}).`);
@@ -296,18 +298,35 @@ export async function pullEncryptedVault<T>(): Promise<{
 
   const envelope = (await res.json()) as EncryptedVaultEnvelope;
   const plaintext = decryptVaultPayload(envelope, cfg.masterKey);
-  const parsed = JSON.parse(plaintext) as T[];
-  if (!Array.isArray(parsed)) {
-    throw new Error('Decrypted vault payload is corrupted.');
+  const parsed = JSON.parse(plaintext) as unknown;
+
+  // Backward-compatible with v1 array payload (keys only)
+  if (Array.isArray(parsed)) {
+    return {
+      document: { keys: parsed as K[], bindings: [] },
+      updatedAt: envelope.updatedAt || null,
+      exists: true,
+    };
   }
-  return {
-    entries: parsed,
-    updatedAt: envelope.updatedAt || null,
-    exists: true,
-  };
+
+  if (parsed && typeof parsed === 'object') {
+    const obj = parsed as { keys?: unknown; bindings?: unknown };
+    return {
+      document: {
+        keys: Array.isArray(obj.keys) ? (obj.keys as K[]) : [],
+        bindings: Array.isArray(obj.bindings) ? (obj.bindings as B[]) : [],
+      },
+      updatedAt: envelope.updatedAt || null,
+      exists: true,
+    };
+  }
+
+  throw new Error('Decrypted vault payload is corrupted.');
 }
 
-export async function pushEncryptedVault<T>(entries: T[]): Promise<{ updatedAt: string }> {
+export async function pushEncryptedVaultDocument<K, B>(
+  document: VaultDocument<K, B>
+): Promise<{ updatedAt: string }> {
   const cfg = getVaultConfig();
   if (!cfg.status.configured) {
     throw new Error(`Vault not configured. Missing: ${cfg.status.missingEnvVars.join(', ')}`);
@@ -315,7 +334,7 @@ export async function pushEncryptedVault<T>(entries: T[]): Promise<{ updatedAt: 
   assertValidRepoAndBranch(cfg.repo, cfg.branch);
   await assertDatasetRepoIsPrivate(cfg.repo, cfg.token);
 
-  const envelope = encryptVaultPayload(JSON.stringify(entries), cfg.masterKey);
+  const envelope = encryptVaultPayload(JSON.stringify(document), cfg.masterKey);
   const base64Content = Buffer.from(JSON.stringify(envelope, null, 2), 'utf-8').toString('base64');
 
   const ndjsonBody =
@@ -323,7 +342,7 @@ export async function pushEncryptedVault<T>(entries: T[]): Promise<{ updatedAt: 
       JSON.stringify({
         key: 'header',
         value: {
-          summary: `Update encrypted keys vault (${entries.length} ${entries.length === 1 ? 'entry' : 'entries'})`,
+          summary: `Update encrypted vault (${document.keys.length} ${document.keys.length === 1 ? 'key' : 'keys'}, ${document.bindings.length} ${document.bindings.length === 1 ? 'binding' : 'bindings'})`,
         },
       }),
       JSON.stringify({

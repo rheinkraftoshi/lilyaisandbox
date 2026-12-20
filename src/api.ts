@@ -2,6 +2,7 @@ import type {
   AuthMode,
   AuthStatus,
   ExecRecord,
+  FailoverAttempt,
   FileEntry,
   MaskedKeyEntry,
   ProviderId,
@@ -180,7 +181,7 @@ export const api = {
     routingKeyId?: string;
     files?: Array<{ path: string; content: string }>;
   }) =>
-    request<{ sandbox: SandboxRecord }>('/api/sandboxes', {
+    request<{ sandbox: SandboxRecord; failoverAttempts?: FailoverAttempt[] }>('/api/sandboxes', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -287,10 +288,15 @@ export const api = {
       }
     ),
 
-  deleteSnapshot: (snapshotId: string) =>
-    request<{ deleted: boolean }>(`/api/snapshots/${encodeURIComponent(snapshotId)}`, {
-      method: 'DELETE',
-    }),
+  deleteSnapshot: (snapshotId: string, sandboxName?: string) =>
+    request<{ deleted: boolean }>(
+      sandboxName
+        ? `/api/snapshots/${encodeURIComponent(snapshotId)}?sandbox=${encodeURIComponent(sandboxName)}`
+        : `/api/snapshots/${encodeURIComponent(snapshotId)}`,
+      {
+        method: 'DELETE',
+      }
+    ),
 
   listVolumes: () => request<{ volumes: VolumeRecord[] }>('/api/volumes'),
 

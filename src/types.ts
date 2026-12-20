@@ -1,6 +1,17 @@
-export type SandboxStatus = 'running' | 'stopped';
+export type SandboxStatus = 'running' | 'stopped' | 'error';
 
 export type ProviderId = 'pandastack' | 'vercel-sandbox' | 'upstash-box' | 'modal';
+
+export interface ProviderCapabilities {
+  startStop: boolean;
+  exec: boolean;
+  files: boolean;
+  snapshots: boolean;
+  restore: boolean;
+  fork: boolean;
+  volumes: boolean;
+  updateConfig: boolean;
+}
 
 export interface ProviderFieldSchema {
   key: string;
@@ -18,6 +29,8 @@ export interface ProviderSchema {
   isolation: string;
   authSummary: string;
   defaultBaseUrl?: string;
+  capabilities: ProviderCapabilities;
+  capabilityNotes: string;
   fields: ProviderFieldSchema[];
 }
 
@@ -69,9 +82,18 @@ export interface AuthStatus {
 
 export interface SandboxRouting {
   mode: 'auto' | 'pinned';
-  provider: string;
+  provider: ProviderId;
+  providerName: string;
+  isolation: string;
   keyId: string;
   keyLabel: string;
+}
+
+export interface FailoverAttempt {
+  keyId: string;
+  keyLabel: string;
+  provider: ProviderId;
+  error: string;
 }
 
 export interface SandboxSecret {
@@ -94,16 +116,19 @@ export interface ExecRecord {
 export interface SandboxRecord {
   id: string;
   name: string;
+  remoteId: string;
   image: string;
   cpus: number;
   memoryMib: number;
   status: SandboxStatus;
+  statusMessage?: string;
+  capabilities: ProviderCapabilities;
   workdir: string;
   env: Record<string, string>;
   secrets: SandboxSecret[];
   volumes: string[];
   parentSandbox?: string;
-  routing?: SandboxRouting;
+  routing: SandboxRouting;
   createdAt: string;
   updatedAt: string;
   execCount: number;
@@ -122,6 +147,9 @@ export interface SnapshotRecord {
 
 export interface VolumeRecord {
   name: string;
+  provider: ProviderId;
+  keyId: string;
+  keyLabel: string;
   sizeLimitMib: number;
   createdAt: string;
   fileCount: number;
