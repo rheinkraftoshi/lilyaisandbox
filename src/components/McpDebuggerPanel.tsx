@@ -14,6 +14,7 @@ interface McpDebuggerPanelProps {
 }
 
 type ExportTab = 'claude' | 'cursor' | 'curl' | 'sdk' | 'cli';
+type MobileTab = 'request' | 'trace' | 'config';
 
 const TOOL_PRESETS: Record<string, (sbName: string) => Record<string, unknown>> = {
   sandbox_list: () => ({}),
@@ -26,6 +27,14 @@ const TOOL_PRESETS: Record<string, (sbName: string) => Record<string, unknown>> 
     content: 'Written via MCP tools/call\n',
   }),
   sandbox_snapshot: (sbName) => ({ name: sbName, label: 'mcp-checkpoint' }),
+};
+
+const EXPORT_SHORT_LABELS: Record<ExportTab, string> = {
+  claude: 'Claude',
+  cursor: 'Cursor',
+  curl: 'cURL',
+  sdk: 'SDK',
+  cli: 'CLI',
 };
 
 export function McpDebuggerPanel({
@@ -45,6 +54,7 @@ export function McpDebuggerPanel({
   );
   const [sending, setSending] = useState(false);
   const [exportTab, setExportTab] = useState<ExportTab>('claude');
+  const [mobileTab, setMobileTab] = useState<MobileTab>('request');
   const [copied, setCopied] = useState<string | null>(null);
 
   const origin =
@@ -81,6 +91,7 @@ export function McpDebuggerPanel({
         timestamp: new Date().toISOString(),
       });
       await onWorkspaceMutated();
+      setMobileTab('trace');
       onNotify('success', `MCP ${method} succeeded`, `${durationMs} ms`);
     } catch (err) {
       const durationMs = Math.round(performance.now() - started);
@@ -95,6 +106,7 @@ export function McpDebuggerPanel({
         durationMs,
         timestamp: new Date().toISOString(),
       });
+      setMobileTab('trace');
       onNotify('error', `MCP ${method} failed`, msg);
     } finally {
       setSending(false);
@@ -183,205 +195,333 @@ console.log(output.stdoutText());`,
   };
 
   return (
-    <div className={compact ? 'space-y-5 p-4' : 'space-y-6'}>
+    <div
+      className={
+        compact
+          ? 'space-y-6 p-4'
+          : 'mx-auto w-full max-w-6xl px-4 pt-6 pb-12 sm:px-6 sm:pt-8'
+      }
+    >
       {!compact && (
-        <div className="border-b border-[#1e293b] pb-4">
-          <h2 className="text-lg font-semibold text-[#f1f5f9]">
-            MCP Debugger &amp; Client Configuration
-          </h2>
-          <p className="mt-1 text-xs text-[#94a3b8]">
-            Dispatch live JSON-RPC calls to <code className="text-[#cbd5e1]">{mcpEndpoint}</code> and inspect round-trip payloads alongside sandbox mutations.
-          </p>
-        </div>
+        <header>
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-xs text-[#71717a]">
+                <span>MCP</span>
+                <span aria-hidden="true">/</span>
+                <span className="font-mono text-[#a1a1aa]">JSON-RPC 2.0</span>
+              </div>
+              <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#f4f4f5] sm:text-3xl">
+                MCP Server
+              </h1>
+              <p className="mt-1.5 break-all font-mono text-xs text-[#a1a1aa]">
+                {mcpEndpoint}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleCopy('endpoint', mcpEndpoint)}
+              className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-white/[0.12] bg-transparent px-4 text-xs font-medium text-[#f4f4f5] transition-colors hover:bg-[#181b23] whitespace-nowrap sm:h-9"
+            >
+              {copied === 'endpoint' ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  Endpoint Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" />
+                  Copy Endpoint
+                </>
+              )}
+            </button>
+          </div>
+
+          {/* Mobile Underline Tabs (< xl) */}
+          <div
+            role="tablist"
+            aria-label="MCP sections"
+            className="mt-7 flex items-center gap-6 border-b border-white/[0.08] xl:hidden"
+          >
+            {(
+              [
+                { id: 'request', label: 'Request' },
+                { id: 'trace', label: traces.length > 0 ? `Trace (${traces.length})` : 'Trace' },
+                { id: 'config', label: 'Config' },
+              ] as const
+            ).map((tab) => {
+              const active = mobileTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setMobileTab(tab.id)}
+                  className={`relative inline-flex h-10 items-center text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'text-[#f4f4f5]'
+                      : 'text-[#71717a] hover:text-[#f4f4f5]'
+                  }`}
+                >
+                  {tab.label}
+                  {active && (
+                    <span className="absolute right-0 -bottom-px left-0 h-[2px] bg-[#f4f4f5]" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Desktop top hairline rule */}
+          <div className="mt-7 hidden border-b border-white/[0.08] xl:block" />
+        </header>
       )}
 
-      <div className={compact ? 'space-y-5' : 'grid grid-cols-1 gap-6 xl:grid-cols-12'}>
-        {/* Request Builder + Trace Log */}
-        <div className={compact ? 'space-y-4' : 'space-y-5 xl:col-span-7'}>
-          <form
-            onSubmit={handleSend}
-            className="space-y-4 rounded-lg border border-[#1e293b] bg-[#0f172a] p-4"
+      {/* Open 2-Column Split on Desktop, Tabbed on Mobile */}
+      <div
+        className={
+          compact
+            ? 'space-y-6'
+            : 'mt-7 grid grid-cols-1 gap-8 xl:mt-0 xl:grid-cols-12 xl:gap-0'
+        }
+      >
+        {/* Left Column: Request Builder + Trace Log */}
+        <div
+          className={
+            compact
+              ? 'space-y-6'
+              : 'min-w-0 xl:col-span-7 xl:border-r xl:border-white/[0.08] xl:pt-7 xl:pr-8'
+          }
+        >
+          {/* Request Builder */}
+          <section
+            className={
+              !compact && mobileTab !== 'request' ? 'hidden xl:block' : 'block'
+            }
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[#f1f5f9]">
-                JSON-RPC Request Builder
-              </span>
-              <div className="flex items-center gap-1 rounded-md border border-[#1e293b] bg-[#090d16] p-0.5">
-                {(['initialize', 'tools/list', 'tools/call'] as const).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => setMethod(m)}
-                    className={`rounded px-2.5 py-1 font-mono text-xs transition-colors whitespace-nowrap shrink-0 ${
-                      method === m
-                        ? 'bg-[#1e293b] text-[#f1f5f9]'
-                        : 'text-[#94a3b8] hover:text-[#f1f5f9]'
-                    }`}
-                  >
-                    {m}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {method === 'tools/call' && (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-                <div className="sm:col-span-5">
-                  <label className="mb-1 block text-xs font-medium text-[#94a3b8]">
-                    Tool Name
-                  </label>
-                  <select
-                    value={toolName}
-                    onChange={(e) => handleSelectTool(e.target.value)}
-                    className="w-full rounded-md border border-[#293548] bg-[#090d16] px-2.5 py-2 font-mono text-xs text-[#f1f5f9] focus:border-[#8b5cf6] focus:outline-none"
-                  >
-                    {Object.keys(TOOL_PRESETS).map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="sm:col-span-7">
-                  <label className="mb-1 block text-xs font-medium text-[#94a3b8]">
-                    Arguments (JSON)
-                  </label>
-                  <textarea
-                    rows={4}
-                    value={argsJson}
-                    onChange={(e) => setArgsJson(e.target.value)}
-                    className="w-full rounded-md border border-[#293548] bg-[#090d16] p-2.5 font-mono text-xs text-[#f1f5f9] focus:border-[#8b5cf6] focus:outline-none"
-                  />
+            <form onSubmit={handleSend} className="space-y-5">
+              <div className="flex flex-col gap-3 border-b border-white/[0.08] pb-4 sm:flex-row sm:items-center sm:justify-between">
+                <h2 className="text-sm font-semibold text-[#f4f4f5]">
+                  JSON-RPC Request
+                </h2>
+                <div className="flex items-center gap-4">
+                  {(['initialize', 'tools/list', 'tools/call'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setMethod(m)}
+                      className={`relative pb-1 font-mono text-xs transition-colors whitespace-nowrap shrink-0 ${
+                        method === m
+                          ? 'font-semibold text-[#f4f4f5]'
+                          : 'text-[#71717a] hover:text-[#f4f4f5]'
+                      }`}
+                    >
+                      {m}
+                      {method === m && (
+                        <span className="absolute right-0 -bottom-[17px] left-0 hidden h-[2px] bg-[#f4f4f5] sm:block" />
+                      )}
+                    </button>
+                  ))}
                 </div>
               </div>
-            )}
 
-            <div className="flex items-center justify-between pt-1">
-              <span className="font-mono text-xs text-[#64748b]">
-                Target: POST /api/mcp
-              </span>
-              <button
-                type="submit"
-                disabled={sending}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#8b5cf6] px-4 py-2 text-xs font-semibold text-white hover:bg-[#7c3aed] whitespace-nowrap shrink-0 disabled:opacity-50"
-              >
-                <Play className="h-3.5 w-3.5" />
-                {sending ? 'Sending...' : 'Execute RPC'}
-              </button>
-            </div>
-          </form>
+              {method === 'tools/call' ? (
+                <div className="space-y-4">
+                  <div>
+                    <label className="mb-1.5 block text-xs text-[#a1a1aa]">
+                      Tool
+                    </label>
+                    <select
+                      value={toolName}
+                      onChange={(e) => handleSelectTool(e.target.value)}
+                      className="h-10 w-full rounded-lg border border-white/[0.12] bg-[#12141a] px-3 font-mono text-xs text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none sm:h-9"
+                    >
+                      {Object.keys(TOOL_PRESETS).map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs text-[#a1a1aa]">
+                      Arguments (JSON)
+                    </label>
+                    <textarea
+                      rows={5}
+                      value={argsJson}
+                      onChange={(e) => setArgsJson(e.target.value)}
+                      spellCheck={false}
+                      className="w-full rounded-lg border border-white/[0.12] bg-[#12141a] p-3.5 font-mono text-xs leading-relaxed text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-[#a1a1aa]">
+                  Send a <code className="text-[#f4f4f5]">{method}</code> request with no parameters to inspect server capabilities and available tools.
+                </p>
+              )}
 
-          {/* Trace Log */}
-          <div className="rounded-lg border border-[#1e293b] bg-[#0f172a] p-4">
-            <div className="mb-3 flex items-center justify-between border-b border-[#1e293b] pb-2.5">
-              <span className="text-xs font-semibold text-[#f1f5f9]">
+              <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center sm:justify-between">
+                <span className="font-mono text-xs text-[#71717a]">
+                  POST /api/mcp
+                </span>
+                <button
+                  type="submit"
+                  disabled={sending}
+                  className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#f4f4f5] px-5 text-xs font-semibold text-[#0a0b0e] transition-colors hover:bg-white whitespace-nowrap shrink-0 disabled:opacity-50 sm:h-9 sm:w-auto"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  {sending ? 'Sending...' : 'Execute RPC'}
+                </button>
+              </div>
+            </form>
+          </section>
+
+          {/* Invocation Trace Log */}
+          <section
+            className={
+              compact
+                ? 'border-t border-white/[0.08] pt-6'
+                : mobileTab === 'trace'
+                  ? 'block xl:mt-10 xl:border-t xl:border-white/[0.08] xl:pt-7'
+                  : 'hidden xl:mt-10 xl:block xl:border-t xl:border-white/[0.08] xl:pt-7'
+            }
+          >
+            <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
+              <h2 className="text-sm font-semibold text-[#f4f4f5]">
                 Invocation Trace ({traces.length})
-              </span>
+              </h2>
               {traces.length > 0 && (
                 <button
                   type="button"
                   onClick={onClearTraces}
-                  className="inline-flex items-center gap-1 text-xs text-[#94a3b8] hover:text-[#f1f5f9]"
+                  className="inline-flex items-center gap-1.5 text-xs text-[#71717a] transition-colors hover:text-[#f4f4f5]"
                 >
-                  <Trash2 className="h-3 w-3" />
+                  <Trash2 className="h-3.5 w-3.5" />
                   Clear
                 </button>
               )}
             </div>
 
             {traces.length === 0 ? (
-              <div className="py-6 text-center text-xs text-[#64748b]">
-                No MCP calls traced in this session yet. Execute an RPC request above to inspect payloads.
+              <div className="py-12 text-center text-xs text-[#71717a]">
+                No MCP calls traced in this session yet. Execute an RPC request to inspect responses.
               </div>
             ) : (
-              <div className="max-h-96 space-y-3 overflow-y-auto">
+              <div className="divide-y divide-white/[0.08]">
                 {traces.map((trace) => (
-                  <div
-                    key={trace.id}
-                    className="rounded-md border border-[#1e293b] bg-[#090d16] p-3"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1e293b] pb-2">
+                  <article key={trace.id} className="py-4">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
                       <div className="flex items-center gap-2 font-mono text-xs">
-                        <span className="font-semibold text-[#f1f5f9]">
+                        <span className="font-semibold text-[#f4f4f5]">
                           {trace.method}
                         </span>
                         {trace.toolName && (
                           <>
-                            <span aria-hidden="true">·</span>
-                            <span className="text-[#8b5cf6]">{trace.toolName}</span>
+                            <span aria-hidden="true" className="text-[#52525b]">
+                              ·
+                            </span>
+                            <span className="text-[#a1a1aa]">{trace.toolName}</span>
                           </>
                         )}
                       </div>
                       <div className="flex items-center gap-2 font-mono text-xs tabular-nums">
                         <span
                           className={
-                            trace.status === 'ok' ? 'text-emerald-400' : 'text-red-400'
+                            trace.status === 'ok'
+                              ? 'text-emerald-400'
+                              : 'text-red-400'
                           }
                         >
                           {trace.status === 'ok' ? 'OK' : 'ERROR'}
                         </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="text-[#94a3b8]">{trace.durationMs} ms</span>
+                        <span aria-hidden="true" className="text-[#52525b]">
+                          ·
+                        </span>
+                        <span className="text-[#71717a]">{trace.durationMs} ms</span>
                       </div>
                     </div>
-                    <pre className="mt-2 max-h-48 overflow-auto font-mono text-xs leading-relaxed text-[#cbd5e1]">
+                    <pre className="mt-3 max-h-56 overflow-auto rounded-lg border border-white/[0.06] bg-[#12141a] p-3.5 font-mono text-xs leading-relaxed text-[#e4e4e7]">
                       {JSON.stringify(trace.response, null, 2)}
                     </pre>
-                  </div>
+                  </article>
                 ))}
               </div>
             )}
-          </div>
+          </section>
         </div>
 
-        {/* Client Config Export */}
-        <div className={compact ? '' : 'xl:col-span-5'}>
-          <div className="rounded-lg border border-[#1e293b] bg-[#0f172a] p-4">
-            <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-xs font-semibold text-[#f1f5f9]">
-                Client Config &amp; SDK Export
-              </h3>
-              <button
-                type="button"
-                onClick={() => handleCopy(exportTab, exportSnippets[exportTab].code)}
-                className="inline-flex items-center gap-1.5 rounded border border-[#293548] bg-[#131b2e] px-2.5 py-1 text-xs font-medium text-[#f1f5f9] hover:bg-[#1e293b]"
-              >
-                {copied === exportTab ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-emerald-400" />
-                    Copied
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5" />
-                    Copy
-                  </>
-                )}
-              </button>
-            </div>
+        {/* Right Column: Client Config & SDK Export */}
+        <section
+          className={
+            compact
+              ? 'border-t border-white/[0.08] pt-6'
+              : mobileTab === 'config'
+                ? 'min-w-0 xl:col-span-5 xl:pt-7 xl:pl-8'
+                : 'hidden min-w-0 xl:col-span-5 xl:block xl:pt-7 xl:pl-8'
+          }
+        >
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-sm font-semibold text-[#f4f4f5]">
+              Client Config
+            </h2>
+            <button
+              type="button"
+              onClick={() => handleCopy(exportTab, exportSnippets[exportTab].code)}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.12] bg-transparent px-3 text-xs font-medium text-[#f4f4f5] transition-colors hover:bg-[#181b23] whitespace-nowrap"
+            >
+              {copied === exportTab ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" />
+                  Copy
+                </>
+              )}
+            </button>
+          </div>
 
-            <div className="mb-3 flex flex-wrap gap-1 rounded-md border border-[#1e293b] bg-[#090d16] p-1">
-              {(Object.keys(exportSnippets) as ExportTab[]).map((tabKey) => (
+          <div
+            role="tablist"
+            aria-label="Export formats"
+            className="mt-3 flex items-center gap-5 border-b border-white/[0.08]"
+          >
+            {(Object.keys(exportSnippets) as ExportTab[]).map((tabKey) => {
+              const active = exportTab === tabKey;
+              return (
                 <button
                   key={tabKey}
                   type="button"
+                  role="tab"
+                  aria-selected={active}
                   onClick={() => setExportTab(tabKey)}
-                  className={`rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    exportTab === tabKey
-                      ? 'bg-[#1e293b] text-[#f1f5f9]'
-                      : 'text-[#94a3b8] hover:text-[#f1f5f9]'
+                  className={`relative inline-flex h-9 items-center text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'text-[#f4f4f5]'
+                      : 'text-[#71717a] hover:text-[#f4f4f5]'
                   }`}
                 >
-                  {exportSnippets[tabKey].label}
+                  {EXPORT_SHORT_LABELS[tabKey]}
+                  {active && (
+                    <span className="absolute right-0 -bottom-px left-0 h-[2px] bg-[#f4f4f5]" />
+                  )}
                 </button>
-              ))}
-            </div>
-
-            <pre className="overflow-x-auto rounded-md border border-[#1e293b] bg-[#090d16] p-3.5 font-mono text-xs leading-relaxed text-[#e2e8f0]">
-              {exportSnippets[exportTab].code}
-            </pre>
+              );
+            })}
           </div>
-        </div>
+
+          <p className="mt-4 text-xs text-[#71717a]">
+            {exportSnippets[exportTab].label}
+          </p>
+          <pre className="mt-2 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#12141a] p-4 font-mono text-xs leading-relaxed text-[#e4e4e7]">
+            {exportSnippets[exportTab].code}
+          </pre>
+        </section>
       </div>
     </div>
   );

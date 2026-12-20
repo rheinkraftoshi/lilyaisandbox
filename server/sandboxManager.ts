@@ -34,6 +34,12 @@ export interface SandboxRecord {
   secrets: SandboxSecret[];
   volumes: string[];
   parentSandbox?: string;
+  routing?: {
+    mode: 'auto' | 'pinned';
+    provider: string;
+    keyId: string;
+    keyLabel: string;
+  };
   createdAt: string;
   updatedAt: string;
   execCount: number;
@@ -277,6 +283,7 @@ class SandboxManager {
     env?: Record<string, string>;
     secrets?: SandboxSecret[];
     volumes?: string[];
+    routing?: SandboxRecord['routing'];
     files?: Array<{ path: string; content: string }>;
   }): Promise<SandboxRecord> {
     await this.init();
@@ -328,6 +335,7 @@ class SandboxManager {
       env: input.env ?? {},
       secrets: input.secrets ?? [],
       volumes: volumeNames,
+      routing: input.routing,
       createdAt: now,
       updatedAt: now,
       execCount: 0,

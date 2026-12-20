@@ -1,18 +1,58 @@
 import type {
+  AuthMode,
+  AuthStatus,
   ExecRecord,
   FileEntry,
+  MaskedKeyEntry,
+  ProviderId,
+  ProviderSchema,
   SandboxRecord,
   SandboxSecret,
   SnapshotRecord,
+  VaultStatus,
   VolumeRecord,
 } from './types';
 
-async function request<T>(url: string, options?: RequestInit): Promise<T> {
+// Bearer session token stays strictly in JS memory (never localStorage or sessionStorage).
+let authToken: string | null = null;
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setAuthToken(token: string | null): void {
+  authToken = token;
+}
+
+export function getAuthToken(): string | null {
+  return authToken;
+}
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+async function request<T>(
+  url: string,
+  options?: RequestInit,
+  skipUnauthorizedCallback = false
+): Promise<T> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((options?.headers as Record<string, string>) ?? {}),
+  };
+  if (authToken) {
+    headers.Authorization = `Bearer ${authToken}`;
+  }
+
   const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json' },
     ...options,
+    headers,
   });
-  const data = (await res.json()) as T & { error?: string };
+
+  if (res.status === 401 && !skipUnauthorizedCallback) {
+    authToken = null;
+    unauthorizedHandler?.();
+  }
+
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
     throw new Error(data.error || `Request failed (${res.status})`);
   }
@@ -20,6 +60,113 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  // Auth
+  getAuthStatus: () => request<AuthStatus>('/api/auth/status', undefined, true),
+
+  setupPasscode: (passcode: string) =>
+    request<{ token: string; expiresAt: string; mode: AuthMode }>(
+      '/api/auth/setup',
+      {
+        method: 'POST',
+        body: JSON.stringify({ passcode }),
+      },
+      true
+    ),
+
+  login: (passcode: string) =>
+    request<{ token: string; expiresAt: string; mode: AuthMode }>(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        body: JSON.stringify({ passcode }),
+      },
+      true
+    ),
+
+  logout: () =>
+    request<{ loggedOut: boolean }>(
+      '/api/auth/logout',
+      {
+        method: 'POST',
+      },
+      true
+    ),
+
+  // Multi-provider Keys & Vault
+  listKeys: () =>
+    request<{ providers: ProviderSchema[]; keys: MaskedKeyEntry[]; vault: VaultStatus }>(
+      '/api/keys'
+    ),
+
+  addKey: (payload: {
+    provider: ProviderId;
+    label?: string;
+    credentials: Record<string, string>;
+    enabled?: boolean;
+  }) =>
+    request<{ key: MaskedKeyEntry; vault: VaultStatus }>('/api/keys', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateKey: (
+    id: string,
+    payload: {
+      label?: string;
+      credentials?: Record<string, string>;
+      enabled?: boolean;
+    }
+  ) =>
+    request<{ key: MaskedKeyEntry; vault: VaultStatus }>(
+      `/api/keys/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  toggleKey: (id: string) =>
+    request<{ key: MaskedKeyEntry; vault: VaultStatus }>(
+      `/api/keys/${encodeURIComponent(id)}/toggle`,
+      {
+        method: 'POST',
+      }
+    ),
+
+  moveKey: (id: string, direction: 'up' | 'down') =>
+    request<{ keys: MaskedKeyEntry[]; vault: VaultStatus }>(
+      `/api/keys/${encodeURIComponent(id)}/move`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ direction }),
+      }
+    ),
+
+  testKey: (id: string) =>
+    request<{ key: MaskedKeyEntry; vault: VaultStatus }>(
+      `/api/keys/${encodeURIComponent(id)}/test`,
+      {
+        method: 'POST',
+      }
+    ),
+
+  deleteKey: (id: string) =>
+    request<{ deleted: boolean; vault: VaultStatus }>(
+      `/api/keys/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+      }
+    ),
+
+  syncVault: () =>
+    request<{ providers: ProviderSchema[]; keys: MaskedKeyEntry[]; vault: VaultStatus }>(
+      '/api/keys/sync',
+      {
+        method: 'POST',
+      }
+    ),
+
+  // Sandboxes
   listSandboxes: () => request<{ sandboxes: SandboxRecord[] }>('/api/sandboxes'),
 
   createSandbox: (payload: {
@@ -30,6 +177,7 @@ export const api = {
     env: Record<string, string>;
     secrets: SandboxSecret[];
     volumes: string[];
+    routingKeyId?: string;
     files?: Array<{ path: string; content: string }>;
   }) =>
     request<{ sandbox: SandboxRecord }>('/api/sandboxes', {

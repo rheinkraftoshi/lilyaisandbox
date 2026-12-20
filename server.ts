@@ -2,6 +2,8 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { authManager, requireAuth } from './server/auth.ts';
+import { keyManager } from './server/keyManager.ts';
 import { sandboxManager } from './server/sandboxManager.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -18,12 +20,125 @@ function sendError(res: Response, err: unknown, status = 400): void {
   res.status(status).json({ error: message });
 }
 
+// Public health probe (no sensitive data)
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({
     status: 'ok',
     runtime: 'nodejs-isolated-process',
     kvmAvailable: false,
   });
+});
+
+// Authentication endpoints
+app.get('/api/auth/status', async (req: Request, res: Response) => {
+  try {
+    const status = await authManager.getStatus(req);
+    res.json(status);
+  } catch (err) {
+    sendError(res, err, 500);
+  }
+});
+
+app.post('/api/auth/setup', async (req: Request, res: Response) => {
+  try {
+    const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode : '';
+    const session = await authManager.setupFirstRunPasscode(passcode);
+    res.status(201).json(session);
+  } catch (err) {
+    sendError(res, err, 400);
+  }
+});
+
+app.post('/api/auth/login', async (req: Request, res: Response) => {
+  try {
+    const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode : '';
+    const session = await authManager.login(req, passcode);
+    res.json(session);
+  } catch (err) {
+    sendError(res, err, 401);
+  }
+});
+
+app.post('/api/auth/logout', (req: Request, res: Response) => {
+  authManager.logout(req);
+  res.json({ loggedOut: true });
+});
+
+// Protect every subsequent /api/* route with server-verified bearer session auth
+app.use('/api', requireAuth);
+
+// Multi-provider Keys & Encrypted HF Vault
+app.get('/api/keys', async (_req: Request, res: Response) => {
+  try {
+    const payload = await keyManager.listKeysPayload();
+    res.json(payload);
+  } catch (err) {
+    sendError(res, err, 500);
+  }
+});
+
+app.post('/api/keys', async (req: Request, res: Response) => {
+  try {
+    const result = await keyManager.addKey(req.body ?? {});
+    res.status(201).json(result);
+  } catch (err) {
+    sendError(res, err, 400);
+  }
+});
+
+app.patch('/api/keys/:id', async (req: Request, res: Response) => {
+  try {
+    const result = await keyManager.updateKey(String(req.params.id), req.body ?? {});
+    res.json(result);
+  } catch (err) {
+    sendError(res, err, 400);
+  }
+});
+
+app.post('/api/keys/:id/toggle', async (req: Request, res: Response) => {
+  try {
+    const result = await keyManager.toggleKey(String(req.params.id));
+    res.json(result);
+  } catch (err) {
+    sendError(res, err, 400);
+  }
+});
+
+app.post('/api/keys/:id/move', async (req: Request, res: Response) => {
+  try {
+    const dir = req.body?.direction === 'down' ? 'down' : 'up';
+    const result = await keyManager.moveKey(String(req.params.id), dir);
+    res.json(result);
+  } catch (err) {
+    sendError(res, err, 400);
+  }
+});
+
+app.post('/api/keys/:id/test', async (req: Request, res: Response) => {
+  try {
+    const result = await keyManager.testKey(String(req.params.id));
+    res.json(result);
+  } catch (err) {
+    sendError(res, err, 400);
+  }
+});
+
+app.delete('/api/keys/:id', async (req: Request, res: Response) => {
+  try {
+    const result = await keyManager.deleteKey(String(req.params.id));
+    res.json(result);
+  } catch (err) {
+    sendError(res, err, 400);
+  }
+});
+
+app.post('/api/keys/sync', async (_req: Request, res: Response) => {
+  try {
+    const result = await keyManager.syncFromVault();
+    res.json(result);
+  } catch (err) {
+    sendError(res, err, 400);
+  }
 });
 
 // Sandboxes
@@ -38,7 +153,13 @@ app.get('/api/sandboxes', async (_req: Request, res: Response) => {
 
 app.post('/api/sandboxes', async (req: Request, res: Response) => {
   try {
-    const sandbox = await sandboxManager.createSandbox(req.body ?? {});
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const keyId = typeof body.routingKeyId === 'string' && body.routingKeyId ? body.routingKeyId : undefined;
+    const selectedRouting = await keyManager.selectRoutingKey({ keyId });
+    const sandbox = await sandboxManager.createSandbox({
+      ...(body as Parameters<typeof sandboxManager.createSandbox>[0]),
+      routing: selectedRouting ?? undefined,
+    });
     res.status(201).json({ sandbox });
   } catch (err) {
     sendError(res, err, 400);
@@ -239,7 +360,7 @@ app.delete('/api/volumes/:name', async (req: Request, res: Response) => {
   }
 });
 
-// MCP JSON-RPC Endpoint (sandbox mcp for lily)
+// MCP JSON-RPC Endpoint
 app.post('/api/mcp', async (req: Request, res: Response) => {
   const { id = null, method, params = {} } = req.body ?? {};
   try {
@@ -342,9 +463,11 @@ app.post('/api/mcp', async (req: Request, res: Response) => {
       if (toolName === 'sandbox_list') {
         payload = await sandboxManager.listSandboxes();
       } else if (toolName === 'sandbox_create') {
+        const selectedRouting = await keyManager.selectRoutingKey();
         payload = await sandboxManager.createSandbox({
           name: String(args.name ?? ''),
           image: args.image ? String(args.image) : undefined,
+          routing: selectedRouting ?? undefined,
         });
       } else if (toolName === 'sandbox_exec') {
         payload = await sandboxManager.execInSandbox(

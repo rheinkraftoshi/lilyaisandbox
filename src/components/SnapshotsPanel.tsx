@@ -71,19 +71,19 @@ export function SnapshotsPanel({
   };
 
   return (
-    <div className="space-y-5">
-      <form onSubmit={handleCapture} className="flex flex-wrap gap-3">
+    <div className="space-y-6">
+      <form onSubmit={handleCapture} className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
         <input
           type="text"
           value={label}
           onChange={(e) => setLabel(e.target.value)}
           placeholder="Snapshot label (e.g. before-agent-edit)"
-          className="min-w-64 flex-1 rounded-lg border border-[#293548] bg-[#0f172a] px-3.5 py-2 text-sm text-[#f1f5f9] placeholder-[#64748b] focus:border-[#8b5cf6] focus:outline-none"
+          className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#12141a] px-3.5 text-xs text-[#f4f4f5] placeholder-[#71717a] focus:border-[#f4f4f5] focus:outline-none sm:h-9 sm:flex-1"
         />
         <button
           type="submit"
           disabled={creating}
-          className="inline-flex items-center gap-2 rounded-lg bg-[#8b5cf6] px-4 py-2 text-xs font-semibold text-white hover:bg-[#7c3aed] whitespace-nowrap shrink-0 disabled:opacity-50"
+          className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#f4f4f5] px-4 text-xs font-semibold text-[#0a0b0e] transition-colors hover:bg-white whitespace-nowrap shrink-0 disabled:opacity-50 sm:h-9 sm:w-auto"
         >
           <Camera className="h-3.5 w-3.5" />
           {creating ? 'Capturing...' : 'Capture Snapshot'}
@@ -91,26 +91,25 @@ export function SnapshotsPanel({
       </form>
 
       {snapshots.length === 0 ? (
-        <div className="rounded-lg border border-[#1e293b] bg-[#0f172a] p-8 text-center">
-          <div className="text-sm font-medium text-[#cbd5e1]">
+        <div className="border-t border-white/[0.08] py-12 text-center">
+          <Camera className="mx-auto h-6 w-6 text-[#52525b]" />
+          <div className="mt-3 text-sm font-medium text-[#f4f4f5]">
             No snapshots for {sandbox.name}
           </div>
-          <p className="mt-1 text-xs text-[#64748b]">
-            Capture a snapshot before running destructive agent commands so you can roll back cleanly.
+          <p className="mt-1 text-xs text-[#71717a]">
+            Save a restore point before running experimental commands or agent edits.
           </p>
         </div>
       ) : (
-        <div className="divide-y divide-[#1e293b] rounded-lg border border-[#1e293b] bg-[#0f172a]">
+        <div className="divide-y divide-white/[0.08] border-t border-b border-white/[0.08]">
           {snapshots.map((snap) => (
             <div
               key={snap.id}
-              className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
+              className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
             >
-              <div>
-                <div className="text-sm font-medium text-[#f1f5f9]">{snap.label}</div>
-                <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-xs text-[#94a3b8] tabular-nums">
-                  <span>{snap.id}</span>
-                  <span aria-hidden="true">·</span>
+              <div className="min-w-0">
+                <div className="truncate text-sm font-medium text-[#f4f4f5]">{snap.label}</div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-xs text-[#71717a] tabular-nums">
                   <span>{snap.fileCount} files</span>
                   <span aria-hidden="true">·</span>
                   <span>{formatBytes(snap.sizeBytes)}</span>
@@ -122,7 +121,7 @@ export function SnapshotsPanel({
                 <button
                   type="button"
                   onClick={() => requestRestore(snap)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-[#293548] bg-[#131b2e] px-3 py-1.5 text-xs font-medium text-[#f1f5f9] hover:bg-[#1e293b] whitespace-nowrap shrink-0"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/[0.12] bg-transparent px-3 text-xs font-medium text-[#f4f4f5] hover:bg-[#181b23] whitespace-nowrap shrink-0"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   Restore
@@ -130,10 +129,10 @@ export function SnapshotsPanel({
                 <button
                   type="button"
                   onClick={() => requestDelete(snap)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-[#293548] bg-[#090d16] px-3 py-1.5 text-xs font-medium text-red-400 hover:border-red-500/40 hover:bg-red-950/30 whitespace-nowrap shrink-0"
+                  aria-label={`Delete snapshot ${snap.label}`}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/[0.08] bg-transparent text-[#71717a] hover:border-red-500/30 hover:bg-red-950/30 hover:text-red-400"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  Delete
                 </button>
               </div>
             </div>

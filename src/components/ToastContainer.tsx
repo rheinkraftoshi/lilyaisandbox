@@ -18,7 +18,7 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
       {toasts.map((toast) => (
         <div
           key={toast.id}
-          className="pointer-events-auto flex items-start gap-3 rounded-lg border border-[#293548] bg-[#0f172a] px-4 py-3 shadow-lg"
+          className="pointer-events-auto flex items-start gap-3 rounded-lg border border-white/[0.12] bg-[#12141a] px-4 py-3 shadow-lg"
         >
           {toast.tone === 'success' && (
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
@@ -27,19 +27,19 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
             <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
           )}
           {toast.tone === 'info' && (
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#8b5cf6]" />
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#f4f4f5]" />
           )}
           <div className="min-w-0 flex-1">
-            <div className="text-xs font-semibold text-[#f1f5f9]">{toast.title}</div>
+            <div className="text-xs font-semibold text-[#f4f4f5]">{toast.title}</div>
             {toast.detail && (
-              <div className="mt-0.5 truncate text-xs text-[#94a3b8]">{toast.detail}</div>
+              <div className="mt-0.5 truncate text-xs text-[#a1a1aa]">{toast.detail}</div>
             )}
           </div>
           <button
             type="button"
             onClick={() => onDismiss(toast.id)}
             aria-label="Dismiss notification"
-            className="rounded p-0.5 text-[#64748b] hover:text-[#f1f5f9]"
+            className="rounded p-0.5 text-[#71717a] hover:text-[#f4f4f5]"
           >
             <X className="h-3.5 w-3.5" />
           </button>

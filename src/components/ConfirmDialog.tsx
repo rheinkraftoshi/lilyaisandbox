@@ -40,7 +40,7 @@ export function ConfirmDialog({ state, onClose }: ConfirmDialogProps) {
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
     >
-      <div className="w-full max-w-md rounded-xl border border-[#293548] bg-[#0f172a] p-6">
+      <div className="w-full max-w-md rounded-xl border border-white/[0.12] bg-[#12141a] p-6">
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-start gap-3">
             <div
@@ -53,10 +53,10 @@ export function ConfirmDialog({ state, onClose }: ConfirmDialogProps) {
               <AlertTriangle className="h-4 w-4" />
             </div>
             <div>
-              <h2 id="confirm-dialog-title" className="text-base font-semibold text-[#f1f5f9]">
+              <h2 id="confirm-dialog-title" className="text-base font-semibold text-[#f4f4f5]">
                 {state.title}
               </h2>
-              <p className="mt-1.5 text-sm leading-relaxed text-[#94a3b8]">
+              <p className="mt-1.5 text-sm leading-relaxed text-[#a1a1aa]">
                 {state.description}
               </p>
             </div>
@@ -66,18 +66,18 @@ export function ConfirmDialog({ state, onClose }: ConfirmDialogProps) {
             onClick={onClose}
             disabled={busy}
             aria-label="Close confirmation"
-            className="rounded-md p-1 text-[#64748b] hover:bg-[#1e293b] hover:text-[#f1f5f9]"
+            className="rounded-md p-1 text-[#71717a] hover:bg-[#181b23] hover:text-[#f4f4f5]"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="mt-6 flex items-center justify-end gap-3 border-t border-[#1e293b] pt-4">
+        <div className="mt-6 flex items-center justify-end gap-3 border-t border-white/[0.08] pt-4">
           <button
             type="button"
             onClick={onClose}
             disabled={busy}
-            className="rounded-lg border border-[#293548] bg-[#131b2e] px-4 py-2 text-xs font-medium text-[#f1f5f9] hover:bg-[#1e293b] whitespace-nowrap shrink-0"
+            className="rounded-lg border border-white/[0.12] bg-transparent px-4 py-2 text-xs font-medium text-[#f4f4f5] hover:bg-[#181b23] whitespace-nowrap shrink-0"
           >
             Cancel
           </button>
@@ -85,10 +85,10 @@ export function ConfirmDialog({ state, onClose }: ConfirmDialogProps) {
             type="button"
             onClick={() => void handleConfirm()}
             disabled={busy}
-            className={`rounded-lg px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 disabled:opacity-50 ${
+            className={`rounded-lg px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-50 ${
               state.destructive
-                ? 'bg-red-600 hover:bg-red-500'
-                : 'bg-[#8b5cf6] hover:bg-[#7c3aed]'
+                ? 'bg-red-600 text-white hover:bg-red-500'
+                : 'bg-[#f4f4f5] text-[#0a0b0e] hover:bg-white'
             }`}
           >
             {busy ? 'Processing...' : state.confirmLabel}

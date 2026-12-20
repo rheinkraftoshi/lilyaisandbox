@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Save, ShieldCheck, Trash2 } from 'lucide-react';
+import { Plus, Save, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import type { SandboxRecord, SandboxSecret } from '../types';
 
@@ -98,7 +98,7 @@ export function ConfigSecretsPanel({
         secrets,
       });
       await onUpdated();
-      onNotify('success', 'Configuration saved', `Updated ${sandbox.name} runtime config`);
+      onNotify('success', 'Configuration saved', `Updated ${sandbox.name}`);
     } catch (err) {
       onNotify('error', 'Failed to save config', err instanceof Error ? err.message : String(err));
     } finally {
@@ -107,86 +107,89 @@ export function ConfigSecretsPanel({
   };
 
   return (
-    <form onSubmit={handleSave} className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#1e293b] pb-4">
+    <form onSubmit={handleSave} className="space-y-8">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h3 className="text-base font-semibold text-[#f1f5f9]">
-            Runtime Configuration &amp; Secrets
-          </h3>
-          <p className="mt-1 text-xs text-[#94a3b8]">
-            Changes apply immediately to subsequent commands inside {sandbox.name}. Secret values are masked in output logs.
+          <h2 className="text-sm font-semibold text-[#f4f4f5]">
+            Runtime Configuration
+          </h2>
+          <p className="mt-1 text-xs text-[#71717a]">
+            Applies to subsequent commands inside {sandbox.name}. Secret values are masked in output logs.
           </p>
         </div>
         <button
           type="submit"
           disabled={saving}
-          className="inline-flex items-center gap-2 rounded-lg bg-[#8b5cf6] px-4 py-2 text-xs font-semibold text-white hover:bg-[#7c3aed] whitespace-nowrap shrink-0 disabled:opacity-50"
+          className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#f4f4f5] px-4 text-xs font-semibold text-[#0a0b0e] transition-colors hover:bg-white whitespace-nowrap shrink-0 disabled:opacity-50 sm:h-9 sm:w-auto"
         >
           <Save className="h-3.5 w-3.5" />
           {saving ? 'Saving...' : 'Save Changes'}
         </button>
       </div>
 
-      {/* Resource Limits */}
-      <div className="grid grid-cols-1 gap-4 rounded-lg border border-[#1e293b] bg-[#0f172a] p-5 sm:grid-cols-3">
-        <div>
-          <label className="mb-1.5 block text-xs font-medium text-[#94a3b8]">vCPUs</label>
-          <input
-            type="number"
-            min={1}
-            max={8}
-            value={cpus}
-            onChange={(e) => setCpus(Number(e.target.value))}
-            className="w-full rounded-md border border-[#293548] bg-[#090d16] px-3 py-2 font-mono text-sm text-[#f1f5f9] focus:border-[#8b5cf6] focus:outline-none"
-          />
-        </div>
-        <div>
-          <label className="mb-1.5 block text-xs font-medium text-[#94a3b8]">
-            Memory (MiB)
-          </label>
-          <input
-            type="number"
-            min={128}
-            max={4096}
-            step={128}
-            value={memoryMib}
-            onChange={(e) => setMemoryMib(Number(e.target.value))}
-            className="w-full rounded-md border border-[#293548] bg-[#090d16] px-3 py-2 font-mono text-sm text-[#f1f5f9] focus:border-[#8b5cf6] focus:outline-none"
-          />
-        </div>
-        <div>
-          <div className="mb-1.5 text-xs font-medium text-[#94a3b8]">Mounted Volumes</div>
-          <div className="rounded-md border border-[#1e293b] bg-[#090d16] px-3 py-2 font-mono text-xs text-[#cbd5e1]">
-            {sandbox.volumes.length > 0
-              ? sandbox.volumes.map((v) => `/workspace/volumes/${v}`).join(', ')
-              : 'None attached'}
+      {/* Compute Resources */}
+      <section className="border-t border-white/[0.08] pt-6">
+        <h3 className="text-xs font-semibold text-[#f4f4f5]">Compute</h3>
+        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div>
+            <label className="mb-1.5 block text-xs text-[#a1a1aa]">vCPUs</label>
+            <input
+              type="number"
+              min={1}
+              max={8}
+              value={cpus}
+              onChange={(e) => setCpus(Number(e.target.value))}
+              className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#12141a] px-3 font-mono text-sm text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none sm:h-9"
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs text-[#a1a1aa]">
+              Memory (MiB)
+            </label>
+            <input
+              type="number"
+              min={128}
+              max={4096}
+              step={128}
+              value={memoryMib}
+              onChange={(e) => setMemoryMib(Number(e.target.value))}
+              className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#12141a] px-3 font-mono text-sm text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none sm:h-9"
+            />
+          </div>
+          <div>
+            <div className="mb-1.5 text-xs text-[#a1a1aa]">Mounted Volumes</div>
+            <div className="flex h-10 items-center truncate rounded-lg border border-white/[0.06] bg-[#12141a]/60 px-3 font-mono text-xs text-[#a1a1aa] sm:h-9">
+              {sandbox.volumes.length > 0
+                ? sandbox.volumes.map((v) => `/volumes/${v}`).join(', ')
+                : 'None attached'}
+            </div>
           </div>
         </div>
-      </div>
+      </section>
 
-      {/* Inline Environment Editor */}
-      <div className="rounded-lg border border-[#1e293b] bg-[#0f172a] p-5">
-        <div className="mb-4 flex items-center justify-between">
+      {/* Environment Variables */}
+      <section className="border-t border-white/[0.08] pt-6">
+        <div className="mb-4 flex items-center justify-between gap-3">
           <div>
-            <h4 className="text-sm font-semibold text-[#f1f5f9]">Environment Variables</h4>
-            <p className="mt-0.5 text-xs text-[#94a3b8]">
-              Plaintext key-value variables injected into the sandbox shell.
+            <h3 className="text-xs font-semibold text-[#f4f4f5]">
+              Environment Variables
+            </h3>
+            <p className="mt-0.5 text-xs text-[#71717a]">
+              Plaintext key-value variables injected into the shell.
             </p>
           </div>
           <button
             type="button"
             onClick={addEnvRow}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[#293548] bg-[#131b2e] px-3 py-1.5 text-xs font-medium text-[#f1f5f9] hover:bg-[#1e293b]"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.12] bg-transparent px-3 text-xs font-medium text-[#f4f4f5] hover:bg-[#181b23] whitespace-nowrap"
           >
             <Plus className="h-3.5 w-3.5" />
-            Add Variable
+            Add
           </button>
         </div>
 
         {envRows.length === 0 ? (
-          <div className="rounded-md border border-[#1e293b] bg-[#090d16] p-4 text-xs text-[#64748b]">
-            No environment variables configured.
-          </div>
+          <p className="text-xs text-[#71717a]">No environment variables configured.</p>
         ) : (
           <div className="space-y-3 sm:space-y-2">
             {envRows.map((row) => (
@@ -205,7 +208,7 @@ export function ConfigSecretsPanel({
                     )
                   }
                   placeholder="KEY"
-                  className="w-full rounded-md border border-[#293548] bg-[#090d16] px-3 py-2 font-mono text-xs text-[#f1f5f9] placeholder-[#64748b] focus:border-[#8b5cf6] focus:outline-none sm:w-1/3 sm:py-1.5"
+                  className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#12141a] px-3 font-mono text-xs text-[#f4f4f5] placeholder-[#71717a] focus:border-[#f4f4f5] focus:outline-none sm:h-9 sm:w-1/3"
                 />
                 <div className="flex flex-1 items-center gap-2">
                   <input
@@ -219,7 +222,7 @@ export function ConfigSecretsPanel({
                       )
                     }
                     placeholder="value"
-                    className="min-w-0 flex-1 rounded-md border border-[#293548] bg-[#090d16] px-3 py-2 font-mono text-xs text-[#f1f5f9] placeholder-[#64748b] focus:border-[#8b5cf6] focus:outline-none sm:py-1.5"
+                    className="h-10 min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-[#12141a] px-3 font-mono text-xs text-[#f4f4f5] placeholder-[#71717a] focus:border-[#f4f4f5] focus:outline-none sm:h-9"
                   />
                   <button
                     type="button"
@@ -227,7 +230,7 @@ export function ConfigSecretsPanel({
                       setEnvRows((prev) => prev.filter((r) => r.id !== row.id))
                     }
                     aria-label={`Remove ${row.key || 'variable'}`}
-                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[#64748b] hover:bg-[#1e293b] hover:text-red-400"
+                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[#71717a] hover:bg-[#181b23] hover:text-red-400 sm:h-9 sm:w-9"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -236,39 +239,31 @@ export function ConfigSecretsPanel({
             ))}
           </div>
         )}
-      </div>
+      </section>
 
-      {/* Inline Secret Substitution Manager */}
-      <div className="rounded-lg border border-[#1e293b] bg-[#0f172a] p-5">
-        <div className="mb-4 flex items-center justify-between">
-          <div className="flex items-start gap-2.5">
-            <ShieldCheck className="mt-0.5 h-4 w-4 text-[#8b5cf6]" />
-            <div>
-              <h4 className="text-sm font-semibold text-[#f1f5f9]">
-                Secret Substitution Rules
-              </h4>
-              <p className="mt-0.5 text-xs text-[#94a3b8]">
-                Values are masked in the UI and automatically replaced with{' '}
-                <code className="text-[#cbd5e1]">[REDACTED:KEY]</code> in command output.
-              </p>
-            </div>
+      {/* Secret Substitution Rules */}
+      <section className="border-t border-white/[0.08] pt-6">
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <div>
+            <h3 className="text-xs font-semibold text-[#f4f4f5]">Secrets</h3>
+            <p className="mt-0.5 text-xs text-[#71717a]">
+              Masked and replaced with <code className="text-[#a1a1aa]">[REDACTED:KEY]</code> in command output.
+            </p>
           </div>
           <button
             type="button"
             onClick={addSecretRow}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[#293548] bg-[#131b2e] px-3 py-1.5 text-xs font-medium text-[#f1f5f9] hover:bg-[#1e293b]"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.12] bg-transparent px-3 text-xs font-medium text-[#f4f4f5] hover:bg-[#181b23] whitespace-nowrap"
           >
             <Plus className="h-3.5 w-3.5" />
-            Add Secret
+            Add
           </button>
         </div>
 
         {secretRows.length === 0 ? (
-          <div className="rounded-md border border-[#1e293b] bg-[#090d16] p-4 text-xs text-[#64748b]">
-            No secret substitution rules configured.
-          </div>
+          <p className="text-xs text-[#71717a]">No secrets configured.</p>
         ) : (
-          <div className="space-y-2">
+          <div className="space-y-3 sm:space-y-2">
             {secretRows.map((row) => (
               <div
                 key={row.id}
@@ -285,7 +280,7 @@ export function ConfigSecretsPanel({
                     )
                   }
                   placeholder="SECRET_KEY"
-                  className="rounded-md border border-[#293548] bg-[#090d16] px-3 py-1.5 font-mono text-xs text-[#f1f5f9] placeholder-[#64748b] focus:border-[#8b5cf6] focus:outline-none sm:col-span-4"
+                  className="h-10 rounded-lg border border-white/[0.1] bg-[#12141a] px-3 font-mono text-xs text-[#f4f4f5] placeholder-[#71717a] focus:border-[#f4f4f5] focus:outline-none sm:col-span-4 sm:h-9"
                 />
                 <input
                   type="password"
@@ -298,29 +293,29 @@ export function ConfigSecretsPanel({
                     )
                   }
                   placeholder="Secret value"
-                  className="rounded-md border border-[#293548] bg-[#090d16] px-3 py-1.5 font-mono text-xs text-[#f1f5f9] placeholder-[#64748b] focus:border-[#8b5cf6] focus:outline-none sm:col-span-4"
+                  className="h-10 rounded-lg border border-white/[0.1] bg-[#12141a] px-3 font-mono text-xs text-[#f4f4f5] placeholder-[#71717a] focus:border-[#f4f4f5] focus:outline-none sm:col-span-4 sm:h-9"
                 />
-                <input
-                  type="text"
-                  value={row.allowHosts}
-                  onChange={(e) =>
-                    setSecretRows((prev) =>
-                      prev.map((r) =>
-                        r.id === row.id ? { ...r, allowHosts: e.target.value } : r
+                <div className="flex items-center gap-2 sm:col-span-4">
+                  <input
+                    type="text"
+                    value={row.allowHosts}
+                    onChange={(e) =>
+                      setSecretRows((prev) =>
+                        prev.map((r) =>
+                          r.id === row.id ? { ...r, allowHosts: e.target.value } : r
+                        )
                       )
-                    )
-                  }
-                  placeholder="Allowed hosts (comma separated)"
-                  className="rounded-md border border-[#293548] bg-[#090d16] px-3 py-1.5 font-mono text-xs text-[#f1f5f9] placeholder-[#64748b] focus:border-[#8b5cf6] focus:outline-none sm:col-span-3"
-                />
-                <div className="flex justify-end sm:col-span-1">
+                    }
+                    placeholder="Allowed hosts"
+                    className="h-10 min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-[#12141a] px-3 font-mono text-xs text-[#f4f4f5] placeholder-[#71717a] focus:border-[#f4f4f5] focus:outline-none sm:h-9"
+                  />
                   <button
                     type="button"
                     onClick={() =>
                       setSecretRows((prev) => prev.filter((r) => r.id !== row.id))
                     }
                     aria-label={`Remove ${row.key || 'secret'}`}
-                    className="rounded-md p-2 text-[#64748b] hover:bg-[#1e293b] hover:text-red-400"
+                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[#71717a] hover:bg-[#181b23] hover:text-red-400 sm:h-9 sm:w-9"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -329,7 +324,7 @@ export function ConfigSecretsPanel({
             ))}
           </div>
         )}
-      </div>
+      </section>
     </form>
   );
 }

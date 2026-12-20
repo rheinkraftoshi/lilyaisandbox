@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { STARTER_TEMPLATES } from '../templates';
-import type { SandboxSecret, VolumeRecord } from '../types';
+import type { MaskedKeyEntry, SandboxSecret, VolumeRecord } from '../types';
 
 interface CreateSandboxModalProps {
   initialTemplateId?: string;
   volumes: VolumeRecord[];
+  keys: MaskedKeyEntry[];
   onClose: () => void;
   onCreate: (payload: {
     name: string;
@@ -15,6 +16,7 @@ interface CreateSandboxModalProps {
     env: Record<string, string>;
     secrets: SandboxSecret[];
     volumes: string[];
+    routingKeyId?: string;
     files?: Array<{ path: string; content: string }>;
   }) => Promise<void>;
 }
@@ -24,6 +26,7 @@ const PRESET_IMAGES = ['node:22', 'python:3.12', 'alpine', 'ubuntu', 'rust:1.84'
 export function CreateSandboxModal({
   initialTemplateId,
   volumes,
+  keys,
   onClose,
   onCreate,
 }: CreateSandboxModalProps) {
@@ -39,8 +42,10 @@ export function CreateSandboxModal({
   const [secretValue, setSecretValue] = useState('');
   const [secretHost, setSecretHost] = useState('api.openai.com');
   const [selectedVolumes, setSelectedVolumes] = useState<string[]>([]);
+  const [routingKeyId, setRoutingKeyId] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const enabledKeys = keys.filter((k) => k.enabled);
 
   const selectedTemplate =
     STARTER_TEMPLATES.find((t) => t.id === templateId) ?? STARTER_TEMPLATES[0];
@@ -118,6 +123,7 @@ export function CreateSandboxModal({
         env,
         secrets,
         volumes: selectedVolumes,
+        routingKeyId: routingKeyId || undefined,
         files: selectedTemplate.files,
       });
       onClose();
@@ -130,18 +136,24 @@ export function CreateSandboxModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="create-sandbox-title"
+      onClick={() => {
+        if (!submitting) onClose();
+      }}
     >
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-[#293548] bg-[#0f172a] p-6">
-        <div className="flex items-center justify-between border-b border-[#1e293b] pb-4">
+      <div
+        className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-white/[0.12] bg-[#0e1015] p-6"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-white/[0.08] pb-4">
           <div>
-            <h2 id="create-sandbox-title" className="text-lg font-semibold text-[#f1f5f9]">
+            <h2 id="create-sandbox-title" className="text-lg font-semibold text-[#f4f4f5]">
               New Sandbox
             </h2>
-            <p className="mt-0.5 text-xs text-[#94a3b8]">
+            <p className="mt-0.5 text-xs text-[#a1a1aa]">
               Choose a starter template or configure custom runtime resources.
             </p>
           </div>
@@ -149,7 +161,7 @@ export function CreateSandboxModal({
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="rounded-md p-1.5 text-[#64748b] hover:bg-[#1e293b] hover:text-[#f1f5f9]"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#71717a] hover:bg-[#181b23] hover:text-[#f4f4f5]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -157,14 +169,14 @@ export function CreateSandboxModal({
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-5">
           {error && (
-            <div className="rounded-lg border border-red-500/40 bg-red-950/30 px-3 py-2 text-sm text-red-300">
+            <div className="rounded-lg border border-red-500/40 bg-red-950/30 px-3 py-2 text-xs text-red-300">
               {error}
             </div>
           )}
 
           {/* Starter Templates */}
           <div>
-            <div className="mb-2 text-xs font-medium text-[#94a3b8]">Starter Template</div>
+            <div className="mb-2 text-xs font-medium text-[#a1a1aa]">Starter Template</div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {STARTER_TEMPLATES.map((tpl) => {
                 const active = tpl.id === templateId;
@@ -175,15 +187,15 @@ export function CreateSandboxModal({
                     onClick={() => setTemplateId(tpl.id)}
                     className={`rounded-lg border p-3 text-left transition-colors ${
                       active
-                        ? 'border-[#8b5cf6] bg-[#131b2e]'
-                        : 'border-[#1e293b] bg-[#090d16] hover:border-[#293548]'
+                        ? 'border-[#f4f4f5] bg-[#181b23]'
+                        : 'border-white/[0.08] bg-[#12141a] hover:border-white/[0.16]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-[#f1f5f9]">{tpl.name}</span>
-                      <span className="font-mono text-xs text-[#64748b]">{tpl.image}</span>
+                      <span className="text-xs font-semibold text-[#f4f4f5]">{tpl.name}</span>
+                      <span className="font-mono text-xs text-[#71717a]">{tpl.image}</span>
                     </div>
-                    <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[#94a3b8]">
+                    <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[#a1a1aa]">
                       {tpl.description}
                     </p>
                   </button>
@@ -194,7 +206,7 @@ export function CreateSandboxModal({
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[#94a3b8]">
+              <label className="mb-1.5 block text-xs font-medium text-[#a1a1aa]">
                 Sandbox Name
               </label>
               <input
@@ -203,18 +215,18 @@ export function CreateSandboxModal({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="agent-runner"
-                className="w-full rounded-lg border border-[#293548] bg-[#090d16] px-3 py-2 font-mono text-sm text-[#f1f5f9] placeholder-[#64748b] focus:border-[#8b5cf6] focus:outline-none"
+                className="h-10 w-full rounded-lg border border-white/[0.12] bg-[#12141a] px-3 font-mono text-sm text-[#f4f4f5] placeholder-[#71717a] focus:border-[#f4f4f5] focus:outline-none sm:h-9"
               />
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[#94a3b8]">
+              <label className="mb-1.5 block text-xs font-medium text-[#a1a1aa]">
                 Base Image
               </label>
               <select
                 value={image}
                 onChange={(e) => setImage(e.target.value)}
-                className="w-full rounded-lg border border-[#293548] bg-[#090d16] px-3 py-2 font-mono text-sm text-[#f1f5f9] focus:border-[#8b5cf6] focus:outline-none"
+                className="h-10 w-full rounded-lg border border-white/[0.12] bg-[#12141a] px-3 font-mono text-sm text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none sm:h-9"
               >
                 {PRESET_IMAGES.map((img) => (
                   <option key={img} value={img}>
@@ -227,19 +239,19 @@ export function CreateSandboxModal({
 
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[#94a3b8]">vCPUs</label>
+              <label className="mb-1.5 block text-xs font-medium text-[#a1a1aa]">vCPUs</label>
               <input
                 type="number"
                 min={1}
                 max={8}
                 value={cpus}
                 onChange={(e) => setCpus(Number(e.target.value))}
-                className="w-full rounded-lg border border-[#293548] bg-[#090d16] px-3 py-2 font-mono text-sm text-[#f1f5f9] focus:border-[#8b5cf6] focus:outline-none"
+                className="h-10 w-full rounded-lg border border-white/[0.12] bg-[#12141a] px-3 font-mono text-sm text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none sm:h-9"
               />
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[#94a3b8]">
+              <label className="mb-1.5 block text-xs font-medium text-[#a1a1aa]">
                 Memory (MiB)
               </label>
               <input
@@ -249,26 +261,26 @@ export function CreateSandboxModal({
                 step={128}
                 value={memoryMib}
                 onChange={(e) => setMemoryMib(Number(e.target.value))}
-                className="w-full rounded-lg border border-[#293548] bg-[#090d16] px-3 py-2 font-mono text-sm text-[#f1f5f9] focus:border-[#8b5cf6] focus:outline-none"
+                className="h-10 w-full rounded-lg border border-white/[0.12] bg-[#12141a] px-3 font-mono text-sm text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none sm:h-9"
               />
             </div>
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-[#94a3b8]">
+            <label className="mb-1.5 block text-xs font-medium text-[#a1a1aa]">
               Environment Variables (KEY=value per line)
             </label>
             <textarea
               rows={2}
               value={envText}
               onChange={(e) => setEnvText(e.target.value)}
-              className="w-full rounded-lg border border-[#293548] bg-[#090d16] px-3 py-2 font-mono text-xs text-[#f1f5f9] focus:border-[#8b5cf6] focus:outline-none"
+              className="w-full rounded-lg border border-white/[0.12] bg-[#12141a] px-3 py-2 font-mono text-xs text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none"
             />
           </div>
 
-          <div className="rounded-lg border border-[#1e293b] bg-[#090d16] p-3">
-            <div className="mb-2 text-xs font-medium text-[#cbd5e1]">
-              Initial Secret Substitution (Redacted in Output)
+          <div className="border-t border-white/[0.08] pt-4">
+            <div className="mb-2 text-xs font-medium text-[#a1a1aa]">
+              Initial Secret (Redacted in Output)
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <input
@@ -276,28 +288,54 @@ export function CreateSandboxModal({
                 value={secretKey}
                 onChange={(e) => setSecretKey(e.target.value)}
                 placeholder="AGENT_API_KEY"
-                className="rounded-md border border-[#293548] bg-[#0f172a] px-2.5 py-1.5 font-mono text-xs text-[#f1f5f9] placeholder-[#64748b] focus:border-[#8b5cf6] focus:outline-none"
+                className="h-9 rounded-lg border border-white/[0.1] bg-[#12141a] px-2.5 font-mono text-xs text-[#f4f4f5] placeholder-[#71717a] focus:border-[#f4f4f5] focus:outline-none"
               />
               <input
                 type="password"
                 value={secretValue}
                 onChange={(e) => setSecretValue(e.target.value)}
                 placeholder="Secret value"
-                className="rounded-md border border-[#293548] bg-[#0f172a] px-2.5 py-1.5 font-mono text-xs text-[#f1f5f9] placeholder-[#64748b] focus:border-[#8b5cf6] focus:outline-none"
+                className="h-9 rounded-lg border border-white/[0.1] bg-[#12141a] px-2.5 font-mono text-xs text-[#f4f4f5] placeholder-[#71717a] focus:border-[#f4f4f5] focus:outline-none"
               />
               <input
                 type="text"
                 value={secretHost}
                 onChange={(e) => setSecretHost(e.target.value)}
                 placeholder="api.openai.com"
-                className="rounded-md border border-[#293548] bg-[#0f172a] px-2.5 py-1.5 font-mono text-xs text-[#f1f5f9] placeholder-[#64748b] focus:border-[#8b5cf6] focus:outline-none"
+                className="h-9 rounded-lg border border-white/[0.1] bg-[#12141a] px-2.5 font-mono text-xs text-[#f4f4f5] placeholder-[#71717a] focus:border-[#f4f4f5] focus:outline-none"
               />
             </div>
           </div>
 
+          {enabledKeys.length > 0 && (
+            <div className="border-t border-white/[0.08] pt-4">
+              <label
+                htmlFor="routing-key-select"
+                className="mb-1.5 block text-xs font-medium text-[#a1a1aa]"
+              >
+                Routing Target
+              </label>
+              <select
+                id="routing-key-select"
+                value={routingKeyId}
+                onChange={(e) => setRoutingKeyId(e.target.value)}
+                className="h-10 w-full rounded-lg border border-white/[0.12] bg-[#12141a] px-3 text-xs text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none sm:h-9"
+              >
+                <option value="">
+                  Auto (failover order: {enabledKeys[0].label})
+                </option>
+                {enabledKeys.map((k) => (
+                  <option key={k.id} value={k.id}>
+                    {k.label} ({k.providerName} · {k.maskedHint})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           {volumes.length > 0 && (
-            <div>
-              <div className="mb-1.5 text-xs font-medium text-[#94a3b8]">
+            <div className="border-t border-white/[0.08] pt-4">
+              <div className="mb-2 text-xs font-medium text-[#a1a1aa]">
                 Mount Persistent Volumes
               </div>
               <div className="flex flex-wrap gap-2">
@@ -308,10 +346,10 @@ export function CreateSandboxModal({
                       key={vol.name}
                       type="button"
                       onClick={() => toggleVolume(vol.name)}
-                      className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      className={`h-8 rounded-lg border px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                         active
-                          ? 'border-[#8b5cf6] bg-[#8b5cf6]/15 text-[#ede9fe]'
-                          : 'border-[#293548] bg-[#090d16] text-[#94a3b8] hover:text-[#f1f5f9]'
+                          ? 'border-[#f4f4f5] bg-[#181b23] text-[#f4f4f5]'
+                          : 'border-white/[0.1] bg-[#12141a] text-[#a1a1aa] hover:text-[#f4f4f5]'
                       }`}
                     >
                       {vol.name}
@@ -322,18 +360,18 @@ export function CreateSandboxModal({
             </div>
           )}
 
-          <div className="flex items-center justify-end gap-3 border-t border-[#1e293b] pt-4">
+          <div className="flex items-center justify-end gap-3 border-t border-white/[0.08] pt-4">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-[#293548] bg-[#131b2e] px-4 py-2 text-xs font-medium text-[#cbd5e1] hover:bg-[#1e293b] whitespace-nowrap shrink-0"
+              className="h-10 rounded-lg border border-white/[0.12] bg-transparent px-4 text-xs font-medium text-[#f4f4f5] hover:bg-[#181b23] whitespace-nowrap shrink-0 sm:h-9"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="rounded-lg bg-[#8b5cf6] px-4 py-2 text-xs font-semibold text-white hover:bg-[#7c3aed] whitespace-nowrap shrink-0 disabled:opacity-50"
+              className="h-10 rounded-lg bg-[#f4f4f5] px-4 text-xs font-semibold text-[#0a0b0e] hover:bg-white whitespace-nowrap shrink-0 disabled:opacity-50 sm:h-9"
             >
               {submitting ? 'Creating...' : 'Create Sandbox'}
             </button>

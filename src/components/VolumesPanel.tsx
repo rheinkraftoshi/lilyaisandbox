@@ -65,138 +65,96 @@ export function VolumesPanel({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#1e293b] pb-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h2 className="text-lg font-semibold text-[#f1f5f9]">Persistent Volumes</h2>
-          <p className="mt-1 text-xs text-[#94a3b8]">
-            Named directories mountable into sandboxes at{' '}
-            <code className="text-[#cbd5e1]">/workspace/volumes/&lt;name&gt;</code>.
+          <h2 className="text-sm font-semibold text-[#f4f4f5]">Persistent Volumes</h2>
+          <p className="mt-1 text-xs text-[#71717a]">
+            Shared directories mounted at{' '}
+            <code className="text-[#a1a1aa]">/workspace/volumes/&lt;name&gt;</code>.
           </p>
         </div>
 
-        <div className="relative w-full sm:w-64">
-          <Search className="pointer-events-none absolute top-2.5 left-3 h-3.5 w-3.5 text-[#64748b]" />
+        <div className="relative w-full sm:w-56">
+          <Search className="pointer-events-none absolute top-2.5 left-3 h-3.5 w-3.5 text-[#71717a]" />
           <input
             type="text"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter volumes..."
-            className="w-full rounded-lg border border-[#293548] bg-[#0f172a] py-2 pr-3 pl-8 text-xs text-[#f1f5f9] placeholder-[#64748b] focus:border-[#8b5cf6] focus:outline-none"
+            className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#12141a] pr-3 pl-8 text-xs text-[#f4f4f5] placeholder-[#71717a] focus:border-[#f4f4f5] focus:outline-none"
           />
         </div>
       </div>
 
-      <form onSubmit={handleCreate} className="flex flex-wrap gap-3">
+      <form onSubmit={handleCreate} className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
         <input
           type="text"
           required
           value={newName}
           onChange={(e) => setNewName(e.target.value)}
           placeholder="Volume name (e.g. agent-datasets)"
-          className="min-w-60 flex-1 rounded-lg border border-[#293548] bg-[#0f172a] px-3.5 py-2 font-mono text-sm text-[#f1f5f9] placeholder-[#64748b] focus:border-[#8b5cf6] focus:outline-none"
+          className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#12141a] px-3.5 font-mono text-xs text-[#f4f4f5] placeholder-[#71717a] focus:border-[#f4f4f5] focus:outline-none sm:h-9 sm:flex-1"
         />
-        <input
-          type="number"
-          min={64}
-          max={8192}
-          step={64}
-          value={sizeLimitMib}
-          onChange={(e) => setSizeLimitMib(Number(e.target.value))}
-          aria-label="Volume size limit in MiB"
-          className="w-32 rounded-lg border border-[#293548] bg-[#0f172a] px-3 py-2 font-mono text-sm text-[#f1f5f9] focus:border-[#8b5cf6] focus:outline-none"
-        />
-        <button
-          type="submit"
-          disabled={creating}
-          className="rounded-lg bg-[#8b5cf6] px-4 py-2 text-xs font-semibold text-white hover:bg-[#7c3aed] whitespace-nowrap shrink-0 disabled:opacity-50"
-        >
-          {creating ? 'Creating...' : 'Create Volume'}
-        </button>
+        <div className="flex items-center gap-2.5">
+          <input
+            type="number"
+            min={64}
+            max={8192}
+            step={64}
+            value={sizeLimitMib}
+            onChange={(e) => setSizeLimitMib(Number(e.target.value))}
+            aria-label="Volume size limit in MiB"
+            className="h-10 w-28 rounded-lg border border-white/[0.1] bg-[#12141a] px-3 font-mono text-xs text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none sm:h-9"
+          />
+          <button
+            type="submit"
+            disabled={creating}
+            className="h-10 flex-1 rounded-lg bg-[#f4f4f5] px-4 text-xs font-semibold text-[#0a0b0e] transition-colors hover:bg-white whitespace-nowrap shrink-0 disabled:opacity-50 sm:h-9 sm:flex-initial"
+          >
+            {creating ? 'Creating...' : 'Create Volume'}
+          </button>
+        </div>
       </form>
 
       {filteredVolumes.length === 0 ? (
-        <div className="rounded-lg border border-[#1e293b] bg-[#0f172a] p-8 text-center">
-          <HardDrive className="mx-auto h-6 w-6 text-[#64748b]" />
-          <div className="mt-3 text-sm font-medium text-[#cbd5e1]">No matching volumes</div>
-          <p className="mt-1 text-xs text-[#64748b]">
-            Create a volume above to share persistent files across sandbox lifecycles.
+        <div className="border-t border-white/[0.08] py-12 text-center">
+          <HardDrive className="mx-auto h-6 w-6 text-[#52525b]" />
+          <div className="mt-3 text-sm font-medium text-[#f4f4f5]">No matching volumes</div>
+          <p className="mt-1 text-xs text-[#71717a]">
+            Create a volume above to share persistent files across sandboxes.
           </p>
         </div>
       ) : (
-        <>
-          {/* Mobile Cards (< 640px) */}
-          <div className="divide-y divide-[#1e293b] rounded-lg border border-[#1e293b] bg-[#0f172a] sm:hidden">
-            {filteredVolumes.map((vol) => (
-              <div key={vol.name} className="flex items-center justify-between gap-3 p-4">
-                <div className="min-w-0">
-                  <div className="truncate font-mono text-sm font-medium text-[#f1f5f9]">
-                    {vol.name}
-                  </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-xs text-[#94a3b8] tabular-nums">
-                    <span>{vol.fileCount} files</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{formatBytes(vol.sizeBytes)}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{vol.sizeLimitMib} MiB</span>
-                  </div>
+        <div className="divide-y divide-white/[0.08] border-t border-b border-white/[0.08]">
+          {filteredVolumes.map((vol) => (
+            <div
+              key={vol.name}
+              className="flex items-center justify-between gap-4 py-3.5"
+            >
+              <div className="min-w-0">
+                <div className="truncate font-mono text-sm font-medium text-[#f4f4f5]">
+                  {vol.name}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => requestDelete(vol)}
-                  className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-[#293548] bg-[#090d16] px-3 text-xs font-medium text-red-400 hover:border-red-500/40 hover:bg-red-950/30"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Delete
-                </button>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-xs text-[#71717a] tabular-nums">
+                  <span>{vol.fileCount} files</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{formatBytes(vol.sizeBytes)}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{vol.sizeLimitMib} MiB limit</span>
+                </div>
               </div>
-            ))}
-          </div>
-
-          {/* Desktop Table (>= 640px) */}
-          <div className="hidden overflow-hidden rounded-lg border border-[#1e293b] bg-[#0f172a] sm:block">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-[#1e293b] bg-[#131b2e] text-[#94a3b8]">
-                <tr>
-                  <th className="px-4 py-2.5 font-medium">Volume</th>
-                  <th className="px-4 py-2.5 font-medium">Files</th>
-                  <th className="px-4 py-2.5 font-medium">Used</th>
-                  <th className="px-4 py-2.5 font-medium">Limit</th>
-                  <th className="px-4 py-2.5 font-medium">Created</th>
-                  <th className="px-4 py-2.5 text-right font-medium">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#1e293b]">
-                {filteredVolumes.map((vol) => (
-                  <tr key={vol.name} className="h-11 hover:bg-[#131b2e]">
-                    <td className="px-4 font-mono font-medium text-[#f1f5f9]">{vol.name}</td>
-                    <td className="px-4 font-mono text-[#cbd5e1] tabular-nums">
-                      {vol.fileCount}
-                    </td>
-                    <td className="px-4 font-mono text-[#cbd5e1] tabular-nums">
-                      {formatBytes(vol.sizeBytes)}
-                    </td>
-                    <td className="px-4 font-mono text-[#94a3b8] tabular-nums">
-                      {vol.sizeLimitMib} MiB
-                    </td>
-                    <td className="px-4 font-mono text-[#94a3b8] tabular-nums">
-                      {new Date(vol.createdAt).toLocaleDateString()}
-                    </td>
-                    <td className="px-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() => requestDelete(vol)}
-                        className="inline-flex items-center gap-1 rounded border border-[#293548] bg-[#090d16] px-2.5 py-1 text-xs font-medium text-red-400 hover:border-red-500/40 hover:bg-red-950/30"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                        Delete
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
+              <button
+                type="button"
+                onClick={() => requestDelete(vol)}
+                aria-label={`Delete volume ${vol.name}`}
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-transparent px-3 text-xs font-medium text-[#a1a1aa] hover:border-red-500/30 hover:bg-red-950/30 hover:text-red-400"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Delete</span>
+              </button>
+            </div>
+          ))}
+        </div>
       )}
     </div>
   );

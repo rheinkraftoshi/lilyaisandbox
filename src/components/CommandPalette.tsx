@@ -2,8 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   CornerDownLeft,
-  FolderOpen,
   HardDrive,
+  KeyRound,
+  Layers,
   Play,
   Plus,
   Search,
@@ -14,14 +15,16 @@ import {
 } from 'lucide-react';
 import type { SandboxRecord } from '../types';
 import { STARTER_TEMPLATES } from '../templates';
-import type { SettingsSection } from './SettingsPage';
+import type { SandboxTab } from './SandboxView';
+
+export type AppSection = 'sandbox' | 'playground' | 'mcp' | 'keys';
 
 export interface PaletteAction {
   id: string;
   group: string;
   label: string;
   hint?: string;
-  icon: 'sandbox' | 'action' | 'template' | 'nav' | 'mcp' | 'files';
+  icon: 'sandbox' | 'playground' | 'action' | 'template' | 'config' | 'mcp' | 'keys' | 'volumes';
   run: () => void;
 }
 
@@ -31,9 +34,8 @@ interface CommandPaletteProps {
   sandboxes: SandboxRecord[];
   activeSandbox: SandboxRecord | null;
   onSelectSandbox: (name: string) => void;
-  onOpenRunner: () => void;
-  onOpenFiles: () => void;
-  onOpenSettings: (section: SettingsSection) => void;
+  onNavigateSection: (section: AppSection) => void;
+  onOpenSandboxTab: (tab: SandboxTab) => void;
   onOpenNewSandbox: (templateId?: string) => void;
   onToggleStatus: () => void;
   onQuickSnapshot: () => void;
@@ -45,9 +47,8 @@ export function CommandPalette({
   sandboxes,
   activeSandbox,
   onSelectSandbox,
-  onOpenRunner,
-  onOpenFiles,
-  onOpenSettings,
+  onNavigateSection,
+  onOpenSandboxTab,
   onOpenNewSandbox,
   onToggleStatus,
   onQuickSnapshot,
@@ -65,7 +66,40 @@ export function CommandPalette({
   }, [open]);
 
   const actions = useMemo<PaletteAction[]>(() => {
-    const list: PaletteAction[] = [];
+    const list: PaletteAction[] = [
+      {
+        id: 'nav-sandbox',
+        group: 'Menu',
+        label: 'Go to Sandbox',
+        hint: 'Instances & Config',
+        icon: 'sandbox',
+        run: () => onNavigateSection('sandbox'),
+      },
+      {
+        id: 'nav-playground',
+        group: 'Menu',
+        label: 'Go to Playground',
+        hint: 'Terminal & Files',
+        icon: 'playground',
+        run: () => onNavigateSection('playground'),
+      },
+      {
+        id: 'nav-mcp',
+        group: 'Menu',
+        label: 'Go to MCP',
+        hint: '/api/mcp',
+        icon: 'mcp',
+        run: () => onNavigateSection('mcp'),
+      },
+      {
+        id: 'nav-keys',
+        group: 'Menu',
+        label: 'Go to Keys',
+        hint: 'Providers & Vault',
+        icon: 'keys',
+        run: () => onNavigateSection('keys'),
+      },
+    ];
 
     if (activeSandbox) {
       list.push(
@@ -81,17 +115,6 @@ export function CommandPalette({
           run: onToggleStatus,
         },
         {
-          id: 'act-files',
-          group: 'Active Sandbox',
-          label: `Open Files Drawer for ${activeSandbox.name}`,
-          hint: 'Cmd+B',
-          icon: 'files',
-          run: () => {
-            onOpenRunner();
-            onOpenFiles();
-          },
-        },
-        {
           id: 'act-snapshot',
           group: 'Active Sandbox',
           label: `Capture snapshot of ${activeSandbox.name}`,
@@ -100,51 +123,29 @@ export function CommandPalette({
           run: onQuickSnapshot,
         },
         {
-          id: 'nav-runner',
-          group: 'Navigation',
-          label: 'Go to Sandbox Runner',
-          icon: 'sandbox',
-          run: onOpenRunner,
+          id: 'sb-tab-config',
+          group: 'Sandbox',
+          label: 'Config & Secrets',
+          icon: 'config',
+          run: () => onOpenSandboxTab('config'),
         },
         {
-          id: 'nav-settings-general',
-          group: 'Settings',
-          label: 'Settings: General, Fork & Destroy',
-          icon: 'nav',
-          run: () => onOpenSettings('general'),
-        },
-        {
-          id: 'nav-settings-env',
-          group: 'Settings',
-          label: 'Settings: Environment & Secrets',
-          icon: 'nav',
-          run: () => onOpenSettings('env'),
-        },
-        {
-          id: 'nav-settings-snapshots',
-          group: 'Settings',
-          label: 'Settings: Snapshots',
-          icon: 'nav',
-          run: () => onOpenSettings('snapshots'),
+          id: 'sb-tab-snapshots',
+          group: 'Sandbox',
+          label: 'Snapshots',
+          icon: 'config',
+          run: () => onOpenSandboxTab('snapshots'),
         }
       );
     }
 
     list.push(
       {
-        id: 'nav-settings-volumes',
-        group: 'Settings',
-        label: 'Settings: Persistent Volumes',
-        icon: 'nav',
-        run: () => onOpenSettings('volumes'),
-      },
-      {
-        id: 'nav-settings-mcp',
-        group: 'Settings',
-        label: 'Settings: MCP Debugger & SDK Export',
-        hint: '/api/mcp',
-        icon: 'mcp',
-        run: () => onOpenSettings('mcp'),
+        id: 'sb-tab-volumes',
+        group: 'Sandbox',
+        label: 'Persistent Volumes',
+        icon: 'volumes',
+        run: () => onOpenSandboxTab('volumes'),
       },
       {
         id: 'nav-new-sandbox',
@@ -173,7 +174,6 @@ export function CommandPalette({
         icon: 'sandbox',
         run: () => {
           onSelectSandbox(sb.name);
-          onOpenRunner();
         },
       });
     }
@@ -182,11 +182,10 @@ export function CommandPalette({
   }, [
     activeSandbox,
     sandboxes,
+    onNavigateSection,
     onToggleStatus,
-    onOpenRunner,
-    onOpenFiles,
     onQuickSnapshot,
-    onOpenSettings,
+    onOpenSandboxTab,
     onOpenNewSandbox,
     onSelectSandbox,
   ]);
@@ -243,43 +242,44 @@ export function CommandPalette({
         <Play className="h-4 w-4 text-emerald-400" />
       );
     }
-    if (item.id === 'act-snapshot') return <Camera className="h-4 w-4 text-[#94a3b8]" />;
-    if (item.icon === 'files') return <FolderOpen className="h-4 w-4 text-[#8b5cf6]" />;
-    if (item.icon === 'template') return <Plus className="h-4 w-4 text-[#8b5cf6]" />;
-    if (item.icon === 'mcp') return <Wrench className="h-4 w-4 text-[#8b5cf6]" />;
-    if (item.icon === 'sandbox') return <Terminal className="h-4 w-4 text-[#94a3b8]" />;
-    if (item.icon === 'nav') return <Settings2 className="h-4 w-4 text-[#94a3b8]" />;
-    return <HardDrive className="h-4 w-4 text-[#94a3b8]" />;
+    if (item.id === 'act-snapshot') return <Camera className="h-4 w-4 text-[#a1a1aa]" />;
+    if (item.icon === 'template') return <Plus className="h-4 w-4 text-[#f4f4f5]" />;
+    if (item.icon === 'mcp') return <Wrench className="h-4 w-4 text-[#a1a1aa]" />;
+    if (item.icon === 'keys') return <KeyRound className="h-4 w-4 text-[#a1a1aa]" />;
+    if (item.icon === 'playground') return <Terminal className="h-4 w-4 text-[#a1a1aa]" />;
+    if (item.icon === 'sandbox') return <Layers className="h-4 w-4 text-[#a1a1aa]" />;
+    if (item.icon === 'config') return <Settings2 className="h-4 w-4 text-[#a1a1aa]" />;
+    return <HardDrive className="h-4 w-4 text-[#a1a1aa]" />;
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/75 px-4 pt-20"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/75 px-4 pt-20 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-label="Command palette"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-xl overflow-hidden rounded-xl border border-[#293548] bg-[#0f172a] shadow-2xl"
+        className="w-full max-w-xl overflow-hidden rounded-xl border border-white/[0.12] bg-[#0e1015] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-3 border-b border-[#1e293b] px-4 py-3">
-          <Search className="h-4 w-4 shrink-0 text-[#64748b]" />
+        <div className="flex items-center gap-3 border-b border-white/[0.08] px-4 py-3">
+          <Search className="h-4 w-4 shrink-0 text-[#71717a]" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search sandboxes, templates, files, or settings..."
-            className="w-full bg-transparent text-sm text-[#f1f5f9] placeholder-[#64748b] focus:outline-none"
+            placeholder="Jump to Sandbox, Playground, MCP, or templates..."
+            className="w-full bg-transparent text-sm text-[#f4f4f5] placeholder-[#71717a] focus:outline-none"
           />
-          <span className="font-mono text-xs text-[#64748b]">ESC</span>
+          <span className="font-mono text-xs text-[#71717a]">ESC</span>
         </div>
 
         <div className="max-h-96 overflow-y-auto p-2">
           {filtered.length === 0 ? (
-            <div className="px-3 py-8 text-center text-sm text-[#64748b]">
+            <div className="px-3 py-8 text-center text-sm text-[#71717a]">
               No matching commands or sandboxes.
             </div>
           ) : (
@@ -295,21 +295,21 @@ export function CommandPalette({
                     onClose();
                   }}
                   className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left transition-colors ${
-                    active ? 'bg-[#1e293b] text-[#f1f5f9]' : 'text-[#cbd5e1] hover:bg-[#131b2e]'
+                    active ? 'bg-[#181b23] text-[#f4f4f5]' : 'text-[#a1a1aa] hover:bg-[#12141a]'
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-3">
                     {renderIcon(item)}
                     <div className="min-w-0">
-                      <div className="truncate text-sm font-medium">{item.label}</div>
-                      <div className="text-xs text-[#64748b]">{item.group}</div>
+                      <div className="truncate text-sm font-medium text-[#f4f4f5]">{item.label}</div>
+                      <div className="text-xs text-[#71717a]">{item.group}</div>
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     {item.hint && (
-                      <span className="font-mono text-xs text-[#64748b]">{item.hint}</span>
+                      <span className="font-mono text-xs text-[#71717a]">{item.hint}</span>
                     )}
-                    {active && <CornerDownLeft className="h-3.5 w-3.5 text-[#8b5cf6]" />}
+                    {active && <CornerDownLeft className="h-3.5 w-3.5 text-[#f4f4f5]" />}
                   </div>
                 </button>
               );

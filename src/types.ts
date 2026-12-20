@@ -1,5 +1,79 @@
 export type SandboxStatus = 'running' | 'stopped';
 
+export type ProviderId = 'pandastack' | 'vercel-sandbox' | 'upstash-box' | 'modal';
+
+export interface ProviderFieldSchema {
+  key: string;
+  label: string;
+  placeholder: string;
+  required: boolean;
+  secret: boolean;
+  inputType: 'password' | 'text' | 'url';
+  helper?: string;
+}
+
+export interface ProviderSchema {
+  id: ProviderId;
+  name: string;
+  isolation: string;
+  authSummary: string;
+  defaultBaseUrl?: string;
+  fields: ProviderFieldSchema[];
+}
+
+export type KeyTestStatus = 'ok' | 'error' | 'untested';
+export type VaultSyncState =
+  | 'not_configured'
+  | 'synced'
+  | 'local_memory'
+  | 'sync_error'
+  | 'public_repo_blocked';
+
+export interface MaskedKeyEntry {
+  id: string;
+  provider: ProviderId;
+  providerName: string;
+  isolation: string;
+  label: string;
+  enabled: boolean;
+  priority: number;
+  maskedHint: string;
+  maskedFields: Record<string, string>;
+  createdAt: string;
+  updatedAt: string;
+  lastTestedAt: string | null;
+  lastTestStatus: KeyTestStatus;
+  lastTestMessage: string | null;
+  cooldownUntil: string | null;
+  inCooldown: boolean;
+}
+
+export interface VaultStatus {
+  state: VaultSyncState;
+  configured: boolean;
+  missingEnvVars: string[];
+  repo: string;
+  branch: string;
+  filePath: string;
+  lastSyncedAt: string | null;
+  message: string;
+}
+
+export type AuthMode = 'env' | 'claimed' | 'setup-required';
+
+export interface AuthStatus {
+  mode: AuthMode;
+  authenticated: boolean;
+  setupRequired: boolean;
+}
+
+export interface SandboxRouting {
+  mode: 'auto' | 'pinned';
+  provider: string;
+  keyId: string;
+  keyLabel: string;
+}
+
 export interface SandboxSecret {
   key: string;
   value: string;
@@ -29,6 +103,7 @@ export interface SandboxRecord {
   secrets: SandboxSecret[];
   volumes: string[];
   parentSandbox?: string;
+  routing?: SandboxRouting;
   createdAt: string;
   updatedAt: string;
   execCount: number;
