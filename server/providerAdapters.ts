@@ -1,4 +1,4 @@
-import { Sandbox as VercelSandbox, Snapshot as VercelSnapshot } from '@vercel/sandbox';
+import { Sandbox as VercelSandbox, Snapshot as VercelSnapshot, type NetworkPolicy } from '@vercel/sandbox';
 import { Box as UpstashBox, type Runtime as UpstashRuntime } from '@upstash/box';
 import { ModalClient } from 'modal';
 import {
@@ -32,17 +32,16 @@ export interface RemoteSnapshotRecord {
   id: string;
   label: string;
   image: string;
-  fileCount: number;
-  sizeBytes: number;
+  sizeBytes?: number;
+  fileCount?: number;
   createdAt: string;
 }
 
 export interface RemoteVolumeRecord {
   name: string;
-  sizeLimitMib: number;
   createdAt: string;
-  fileCount: number;
-  sizeBytes: number;
+  fileCount?: number;
+  sizeBytes?: number;
 }
 
 export interface RemoteCreateInput {
@@ -52,6 +51,7 @@ export interface RemoteCreateInput {
   memoryMib: number;
   env: Record<string, string>;
   volumes: string[];
+  allowedHosts?: string[];
 }
 
 export interface RemoteCreateResult {
@@ -59,7 +59,10 @@ export interface RemoteCreateResult {
   status: RemoteSandboxStatus;
   workdir: string;
   image: string;
+  cpus: number;
+  memoryMib: number;
   capabilities: ProviderCapabilities;
+  networkPolicyApplied: boolean;
 }
 
 export class ProviderRequestError extends Error {
@@ -174,6 +177,15 @@ function mapUpstashSize(cpus: number, memoryMib: number): 'small' | 'medium' | '
   if (cpus >= 6 || memoryMib >= 12288) return 'large';
   if (cpus >= 4 || memoryMib >= 6144) return 'medium';
   return 'small';
+}
+
+export function buildVercelNetworkPolicy(allowedHosts?: string[]): NetworkPolicy {
+  const cleaned = (allowedHosts ?? []).map((h) => h.trim().toLowerCase()).filter(Boolean);
+  if (cleaned.length === 0 || cleaned.includes('*')) {
+    return 'allow-all';
+  }
+  const unique = Array.from(new Set(cleaned));
+  return { allow: unique };
 }
 
 function mapModalRegistryImage(image: string): string {
@@ -519,29 +531,37 @@ export async function createSandboxRemote(
 ): Promise<RemoteCreateResult> {
   try {
     if (provider === 'vercel-sandbox') {
+      const vcpus = Math.min(8, Math.max(1, input.cpus));
+      const networkPolicy = buildVercelNetworkPolicy(input.allowedHosts);
       const sb = await VercelSandbox.create({
         ...vercelCreds(credentials),
         name: input.name,
         image: mapVercelImage(input.image),
-        resources: { vcpus: Math.min(8, Math.max(1, input.cpus)) },
+        resources: { vcpus },
         persistent: true,
         env: input.env,
+        networkPolicy,
       });
       return {
         remoteId: sb.name || input.name,
         status: normalizeVercelStatus(sb.status),
         workdir: sb.cwd || '/vercel/sandbox',
         image: input.image,
+        cpus: vcpus,
+        // Vercel Sandbox always allocates 2048 MiB RAM per vCPU.
+        memoryMib: vcpus * 2048,
         capabilities: getProviderCapabilities(provider),
+        networkPolicyApplied: networkPolicy !== 'allow-all',
       };
     }
 
     if (provider === 'upstash-box') {
+      const size = mapUpstashSize(input.cpus, input.memoryMib);
       const box = await UpstashBox.create({
         ...upstashOpts(credentials),
         name: input.name,
         runtime: mapUpstashRuntime(input.image),
-        size: mapUpstashSize(input.cpus, input.memoryMib),
+        size,
         keepAlive: true,
         env: input.env,
       });
@@ -550,7 +570,10 @@ export async function createSandboxRemote(
         status: 'running',
         workdir: '/workspace',
         image: input.image,
+        cpus: input.cpus,
+        memoryMib: input.memoryMib,
         capabilities: getProviderCapabilities(provider),
+        networkPolicyApplied: false,
       };
     }
 
@@ -579,14 +602,17 @@ export async function createSandboxRemote(
           status: 'running',
           workdir: '/workspace',
           image: input.image,
+          cpus: input.cpus,
+          memoryMib: input.memoryMib,
           capabilities: getProviderCapabilities(provider),
+          networkPolicyApplied: false,
         };
       } finally {
         client.close();
       }
     }
 
-    // PandaStack REST API
+    // PandaStack REST API (template-managed compute; confirmed REST contract)
     const template = input.image.toLowerCase().includes('python') ? 'code-interpreter' : 'base';
     const res = await pandaFetch(credentials, '/v1/sandboxes', {
       method: 'POST',
@@ -613,7 +639,10 @@ export async function createSandboxRemote(
       status: 'running',
       workdir: data.workdir || '/workspace',
       image: input.image,
+      cpus: input.cpus,
+      memoryMib: input.memoryMib,
       capabilities: getProviderCapabilities(provider),
+      networkPolicyApplied: false,
     };
   } catch (err) {
     throw classifyProviderError(err, credentials);
@@ -1109,8 +1138,7 @@ export async function listSnapshotsRemote(
           id: s.id,
           label: s.id,
           image,
-          fileCount: 0,
-          sizeBytes: s.sizeBytes ?? 0,
+          sizeBytes: s.sizeBytes ?? undefined,
           createdAt: new Date(s.createdAt).toISOString(),
         }));
     }
@@ -1124,8 +1152,7 @@ export async function listSnapshotsRemote(
           id: s.id,
           label: s.name || s.id,
           image,
-          fileCount: 0,
-          sizeBytes: s.size_bytes ?? 0,
+          sizeBytes: s.size_bytes ?? undefined,
           createdAt: new Date(s.created_at).toISOString(),
         }));
     }
@@ -1151,8 +1178,7 @@ export async function createSnapshotRemote(
         id: snap.snapshotId,
         label: label || snap.snapshotId,
         image,
-        fileCount: 0,
-        sizeBytes: snap.sizeBytes ?? 0,
+        sizeBytes: snap.sizeBytes ?? undefined,
         createdAt: new Date(snap.createdAt).toISOString(),
       };
     }
@@ -1166,8 +1192,7 @@ export async function createSnapshotRemote(
         id: snap.id,
         label: snap.name || label || snap.id,
         image,
-        fileCount: 0,
-        sizeBytes: snap.size_bytes ?? 0,
+        sizeBytes: snap.size_bytes ?? undefined,
         createdAt: new Date(snap.created_at).toISOString(),
       };
     }
@@ -1252,11 +1277,12 @@ export async function forkSandboxRemote(
 ): Promise<RemoteCreateResult> {
   try {
     if (provider === 'vercel-sandbox') {
+      const vcpus = Math.min(8, Math.max(1, opts.cpus));
       const forked = await VercelSandbox.fork({
         ...vercelCreds(credentials),
         sourceSandbox: sourceRemoteId,
         name: targetName,
-        resources: { vcpus: Math.min(8, Math.max(1, opts.cpus)) },
+        resources: { vcpus },
         persistent: true,
         env: opts.env,
       });
@@ -1265,7 +1291,10 @@ export async function forkSandboxRemote(
         status: normalizeVercelStatus(forked.status),
         workdir: forked.cwd || '/vercel/sandbox',
         image: opts.image,
+        cpus: vcpus,
+        memoryMib: vcpus * 2048,
         capabilities: getProviderCapabilities(provider),
+        networkPolicyApplied: false,
       };
     }
 
@@ -1285,7 +1314,10 @@ export async function forkSandboxRemote(
         status: 'running',
         workdir: '/workspace',
         image: opts.image,
+        cpus: opts.cpus,
+        memoryMib: opts.memoryMib,
         capabilities: getProviderCapabilities(provider),
+        networkPolicyApplied: false,
       };
     }
 
@@ -1299,17 +1331,26 @@ export async function updateConfigRemote(
   provider: ProviderId,
   credentials: Record<string, string>,
   remoteId: string,
-  input: { cpus?: number }
+  input: { cpus?: number; allowedHosts?: string[] }
 ): Promise<void> {
   try {
     if (provider === 'vercel-sandbox') {
+      const sb = await VercelSandbox.get({ ...vercelCreds(credentials), name: remoteId, resume: false });
       if (input.cpus !== undefined) {
-        const sb = await VercelSandbox.get({ ...vercelCreds(credentials), name: remoteId, resume: false });
-        await sb.update({ resources: { vcpus: Math.min(8, Math.max(1, input.cpus)) } });
+        const vcpus = Math.min(8, Math.max(1, input.cpus));
+        await sb.update({ resources: { vcpus } });
+      }
+      if (input.allowedHosts !== undefined) {
+        await sb.updateNetworkPolicy(buildVercelNetworkPolicy(input.allowedHosts));
       }
       return;
     }
-    throw unsupportedError(provider, 'live compute resizing');
+    if (input.cpus !== undefined) {
+      throw unsupportedError(provider, 'live compute resizing');
+    }
+    if (input.allowedHosts !== undefined) {
+      throw unsupportedError(provider, 'outbound domain allowHosts network policies');
+    }
   } catch (err) {
     throw classifyProviderError(err, credentials);
   }
@@ -1318,8 +1359,7 @@ export async function updateConfigRemote(
 export async function createVolumeRemote(
   provider: ProviderId,
   credentials: Record<string, string>,
-  name: string,
-  sizeLimitMib: number
+  name: string
 ): Promise<RemoteVolumeRecord> {
   if (provider !== 'modal') {
     throw unsupportedError(provider, 'shared persistent volumes');
@@ -1329,10 +1369,7 @@ export async function createVolumeRemote(
     await client.volumes.fromName(name, { createIfMissing: true });
     return {
       name,
-      sizeLimitMib,
       createdAt: new Date().toISOString(),
-      fileCount: 0,
-      sizeBytes: 0,
     };
   } catch (err) {
     throw classifyProviderError(err, credentials);
@@ -1354,6 +1391,111 @@ export async function deleteVolumeRemote(
     await client.volumes.delete(name);
   } catch (err) {
     throw classifyProviderError(err, credentials);
+  } finally {
+    client.close();
+  }
+}
+
+function isNotFoundProviderError(err: unknown, classified: ProviderRequestError): boolean {
+  if (classified.status === 404) return true;
+  const lower = classified.message.toLowerCase();
+  if (
+    lower.includes('not found') ||
+    lower.includes('not_found') ||
+    lower.includes('notfound') ||
+    lower.includes('does not exist') ||
+    lower.includes('no longer exists') ||
+    /\b404\b/.test(lower)
+  ) {
+    return true;
+  }
+  if (err && typeof err === 'object' && 'code' in err) {
+    const code = String((err as { code?: unknown }).code || '').toLowerCase();
+    if (code === 'not_found' || code === 'notfound') return true;
+  }
+  return false;
+}
+
+export type RemotePresenceState = 'active' | 'stopped' | 'missing' | 'unreachable';
+
+export async function checkRemoteSandboxExists(
+  provider: ProviderId,
+  credentials: Record<string, string>,
+  remoteId: string,
+  fallbackWorkdir: string
+): Promise<{ state: RemotePresenceState; workdir: string; message?: string }> {
+  try {
+    if (provider === 'vercel-sandbox') {
+      const sb = await VercelSandbox.get({ ...vercelCreds(credentials), name: remoteId, resume: false });
+      const status = normalizeVercelStatus(sb.status);
+      return {
+        state: status === 'running' ? 'active' : status === 'stopped' ? 'stopped' : 'unreachable',
+        workdir: sb.cwd || fallbackWorkdir,
+      };
+    }
+
+    if (provider === 'upstash-box') {
+      const boxes = await UpstashBox.list(upstashOpts(credentials));
+      const found = boxes.find((b) => b.id === remoteId);
+      if (!found) {
+        return { state: 'missing', workdir: fallbackWorkdir, message: 'Box not found on Upstash.' };
+      }
+      const st = String((found as { status?: string }).status || '').toLowerCase();
+      if (st.includes('pause') || st.includes('stop')) {
+        return { state: 'stopped', workdir: fallbackWorkdir };
+      }
+      return { state: 'active', workdir: fallbackWorkdir };
+    }
+
+    if (provider === 'modal') {
+      const client = createModalClient(credentials);
+      try {
+        const sb = await client.sandboxes.fromId(remoteId);
+        const exitCode = await sb.poll();
+        return {
+          state: exitCode === null ? 'active' : 'stopped',
+          workdir: fallbackWorkdir,
+        };
+      } finally {
+        client.close();
+      }
+    }
+
+    const res = await pandaFetch(credentials, `/v1/sandboxes/${encodeURIComponent(remoteId)}`, {
+      method: 'GET',
+    });
+    if (res.status === 404) {
+      return { state: 'missing', workdir: fallbackWorkdir, message: 'Sandbox not found on PandaStack.' };
+    }
+    const data = (await assertPandaOk(res, credentials, 'check sandbox')) as { status?: string };
+    const st = String(data?.status || 'running').toLowerCase();
+    return {
+      state: st.includes('stop') || st.includes('pause') ? 'stopped' : 'active',
+      workdir: fallbackWorkdir,
+    };
+  } catch (err) {
+    const classified = classifyProviderError(err, credentials);
+    if (isNotFoundProviderError(err, classified)) {
+      return { state: 'missing', workdir: fallbackWorkdir, message: classified.message };
+    }
+    return { state: 'unreachable', workdir: fallbackWorkdir, message: classified.message };
+  }
+}
+
+export async function checkModalVolumeExists(
+  credentials: Record<string, string>,
+  name: string
+): Promise<{ state: 'exists' | 'missing' | 'unreachable'; message?: string }> {
+  const client = createModalClient(credentials);
+  try {
+    await client.volumes.fromName(name, { createIfMissing: false });
+    return { state: 'exists' };
+  } catch (err) {
+    const classified = classifyProviderError(err, credentials);
+    if (isNotFoundProviderError(err, classified)) {
+      return { state: 'missing', message: classified.message };
+    }
+    return { state: 'unreachable', message: classified.message };
   } finally {
     client.close();
   }

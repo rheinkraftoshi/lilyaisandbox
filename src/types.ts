@@ -11,6 +11,7 @@ export interface ProviderCapabilities {
   fork: boolean;
   volumes: boolean;
   updateConfig: boolean;
+  networkPolicy: boolean;
 }
 
 export interface ProviderFieldSchema {
@@ -124,6 +125,8 @@ export interface SandboxRecord {
   statusMessage?: string;
   capabilities: ProviderCapabilities;
   workdir: string;
+  defaultCommand?: string;
+  allowedHosts: string[];
   env: Record<string, string>;
   secrets: SandboxSecret[];
   volumes: string[];
@@ -140,8 +143,8 @@ export interface SnapshotRecord {
   sandboxName: string;
   label: string;
   image: string;
-  fileCount: number;
-  sizeBytes: number;
+  sizeBytes?: number;
+  fileCount?: number;
   createdAt: string;
 }
 
@@ -150,10 +153,9 @@ export interface VolumeRecord {
   provider: ProviderId;
   keyId: string;
   keyLabel: string;
-  sizeLimitMib: number;
   createdAt: string;
-  fileCount: number;
-  sizeBytes: number;
+  fileCount?: number;
+  sizeBytes?: number;
 }
 
 export interface FileEntry {
@@ -202,4 +204,37 @@ export interface ConfirmState {
   confirmLabel: string;
   destructive?: boolean;
   onConfirm: () => Promise<void> | void;
+}
+
+export interface McpTokenRecord {
+  id: string;
+  label: string;
+  prefix: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface ReconcileSandboxEntry {
+  name: string;
+  remoteId: string;
+  provider: ProviderId;
+  state: 'active' | 'stopped' | 'missing' | 'unreachable';
+  pruned: boolean;
+  message?: string;
+}
+
+export interface ReconcileVolumeEntry {
+  name: string;
+  provider: ProviderId;
+  state: 'exists' | 'missing' | 'unreachable';
+  pruned: boolean;
+  message?: string;
+}
+
+export interface ReconcileReport {
+  checkedAt: string;
+  sandboxes: ReconcileSandboxEntry[];
+  volumes: ReconcileVolumeEntry[];
+  prunedSandboxes: string[];
+  prunedVolumes: string[];
 }

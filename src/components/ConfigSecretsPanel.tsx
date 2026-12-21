@@ -29,13 +29,21 @@ export function ConfigSecretsPanel({
 }: ConfigSecretsPanelProps) {
   const [cpus, setCpus] = useState(sandbox.cpus);
   const [memoryMib, setMemoryMib] = useState(sandbox.memoryMib);
+  const [allowedHostsText, setAllowedHostsText] = useState(
+    (sandbox.allowedHosts ?? []).join(', ')
+  );
   const [envRows, setEnvRows] = useState<EnvRow[]>([]);
   const [secretRows, setSecretRows] = useState<SecretRow[]>([]);
   const [saving, setSaving] = useState(false);
 
+  const isVercel = sandbox.routing.provider === 'vercel-sandbox';
+  const effectiveMemoryMib =
+    sandbox.capabilities.updateConfig && isVercel ? cpus * 2048 : memoryMib;
+
   useEffect(() => {
     setCpus(sandbox.cpus);
     setMemoryMib(sandbox.memoryMib);
+    setAllowedHostsText((sandbox.allowedHosts ?? []).join(', '));
     setEnvRows(
       Object.entries(sandbox.env).map(([key, value], idx) => ({
         id: `env-${idx}-${key}`,
@@ -91,12 +99,20 @@ export function ConfigSecretsPanel({
         });
       }
 
-      await api.updateSandboxConfig(sandbox.name, {
+      const payload: Parameters<typeof api.updateSandboxConfig>[1] = {
         cpus,
-        memoryMib,
+        memoryMib: effectiveMemoryMib,
         env,
         secrets,
-      });
+      };
+      if (sandbox.capabilities.networkPolicy) {
+        payload.allowedHosts = allowedHostsText
+          .split(',')
+          .map((h) => h.trim())
+          .filter(Boolean);
+      }
+
+      await api.updateSandboxConfig(sandbox.name, payload);
       await onUpdated();
       onNotify('success', 'Configuration saved', `Updated ${sandbox.name}`);
     } catch (err) {
@@ -132,7 +148,9 @@ export function ConfigSecretsPanel({
         <h3 className="text-xs font-semibold text-[#f4f4f5]">Compute</h3>
         <p className="mt-1 text-xs text-[#71717a]">
           {sandbox.capabilities.updateConfig
-            ? `${sandbox.routing.providerName} supports updating vCPUs; memory is fixed by the provider tier.`
+            ? isVercel
+              ? `${sandbox.routing.providerName} supports updating vCPUs and allocates 2048 MiB RAM per vCPU automatically.`
+              : `${sandbox.routing.providerName} supports updating vCPUs; memory is fixed by the provider tier.`
             : `${sandbox.routing.providerName} does not support live CPU or memory resizing after creation.`}
         </p>
         <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -154,12 +172,9 @@ export function ConfigSecretsPanel({
             </label>
             <input
               type="number"
-              min={128}
-              max={4096}
-              step={128}
               disabled
-              value={memoryMib}
-              onChange={(e) => setMemoryMib(Number(e.target.value))}
+              value={effectiveMemoryMib}
+              readOnly
               className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#12141a] px-3 font-mono text-sm text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none disabled:opacity-50 sm:h-9"
             />
           </div>
@@ -167,11 +182,32 @@ export function ConfigSecretsPanel({
             <div className="mb-1.5 text-xs text-[#a1a1aa]">Mounted Volumes</div>
             <div className="flex h-10 items-center truncate rounded-lg border border-white/[0.06] bg-[#12141a]/60 px-3 font-mono text-xs text-[#a1a1aa] sm:h-9">
               {sandbox.volumes.length > 0
-                ? sandbox.volumes.map((v) => `/volumes/${v}`).join(', ')
+                ? sandbox.volumes.map((v) => `/workspace/volumes/${v}`).join(', ')
                 : 'None attached'}
             </div>
           </div>
         </div>
+        {sandbox.capabilities.networkPolicy && (
+          <div className="mt-4">
+            <label
+              htmlFor="allowed-hosts-input"
+              className="mb-1.5 block text-xs text-[#a1a1aa]"
+            >
+              Allowed Outbound Hosts (Vercel networkPolicy)
+            </label>
+            <input
+              id="allowed-hosts-input"
+              type="text"
+              value={allowedHostsText}
+              onChange={(e) => setAllowedHostsText(e.target.value)}
+              placeholder="api.openai.com, registry.npmjs.org (empty or * allows all)"
+              className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#12141a] px-3 font-mono text-xs text-[#f4f4f5] placeholder-[#71717a] focus:border-[#f4f4f5] focus:outline-none sm:h-9"
+            />
+            <p className="mt-1.5 text-[11px] text-[#71717a]">
+              Comma-separated hostnames enforced directly on {sandbox.routing.providerName} egress. Leave empty or enter <code className="text-[#a1a1aa]">*</code> to allow all outbound traffic.
+            </p>
+          </div>
+        )}
       </section>
 
       {/* Environment Variables */}
@@ -254,7 +290,11 @@ export function ConfigSecretsPanel({
           <div>
             <h3 className="text-xs font-semibold text-[#f4f4f5]">Secrets</h3>
             <p className="mt-0.5 text-xs text-[#71717a]">
-              Held in server memory only (never written to disk) and replaced with <code className="text-[#a1a1aa]">[REDACTED:KEY]</code> in command output.
+              Encrypted inside your private Hugging Face vault when configured (otherwise server memory only) and replaced with{' '}
+              <code className="text-[#a1a1aa]">[REDACTED:KEY]</code> in command output.{' '}
+              {sandbox.capabilities.networkPolicy
+                ? 'Host allowlists feed Vercel Sandbox outbound networkPolicy.'
+                : 'Outbound allowHosts policies are enforced on Vercel Sandbox only.'}
             </p>
           </div>
           <button

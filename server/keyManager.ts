@@ -116,6 +116,14 @@ class KeyManager {
   private entries: StoredKeyEntry[] = [];
   private bindingsGetter: () => unknown[] = () => [];
   private bindingsSetter: (bindings: unknown[]) => void = () => undefined;
+  private volumesGetter: () => unknown[] = () => [];
+  private volumesSetter: (volumes: unknown[]) => void = () => undefined;
+  private snapshotLabelsGetter: () => Record<string, string> = () => ({});
+  private snapshotLabelsSetter: (labels: Record<string, string>) => void = () => undefined;
+  private sandboxSecretsGetter: () => Record<string, unknown[]> = () => ({});
+  private sandboxSecretsSetter: (secrets: Record<string, unknown[]>) => void = () => undefined;
+  private mcpTokensGetter: () => unknown[] = () => [];
+  private mcpTokensSetter: (tokens: unknown[]) => void = () => undefined;
   private bootSynced = false;
   private vaultState: VaultSyncState = 'not_configured';
   private lastSyncedAt: string | null = null;
@@ -125,6 +133,32 @@ class KeyManager {
   registerBindingsStore(getter: () => unknown[], setter: (bindings: unknown[]) => void): void {
     this.bindingsGetter = getter;
     this.bindingsSetter = setter;
+  }
+
+  registerVolumesStore(getter: () => unknown[], setter: (volumes: unknown[]) => void): void {
+    this.volumesGetter = getter;
+    this.volumesSetter = setter;
+  }
+
+  registerSnapshotLabelsStore(
+    getter: () => Record<string, string>,
+    setter: (labels: Record<string, string>) => void
+  ): void {
+    this.snapshotLabelsGetter = getter;
+    this.snapshotLabelsSetter = setter;
+  }
+
+  registerSandboxSecretsStore(
+    getter: () => Record<string, unknown[]>,
+    setter: (secrets: Record<string, unknown[]>) => void
+  ): void {
+    this.sandboxSecretsGetter = getter;
+    this.sandboxSecretsSetter = setter;
+  }
+
+  registerMcpTokensStore(getter: () => unknown[], setter: (tokens: unknown[]) => void): void {
+    this.mcpTokensGetter = getter;
+    this.mcpTokensSetter = setter;
   }
 
   private refreshUnconfiguredState(): void {
@@ -195,6 +229,10 @@ class KeyManager {
       const { updatedAt } = await pushEncryptedVaultDocument({
         keys: this.entries,
         bindings: this.bindingsGetter(),
+        volumes: this.volumesGetter(),
+        snapshotLabels: this.snapshotLabelsGetter(),
+        sandboxSecrets: this.sandboxSecretsGetter(),
+        mcpTokens: this.mcpTokensGetter(),
       });
       this.vaultState = 'synced';
       this.lastSyncedAt = updatedAt;
@@ -223,12 +261,22 @@ class KeyManager {
     }
 
     try {
-      const pulled = await pullEncryptedVaultDocument<StoredKeyEntry, unknown>();
+      const pulled = await pullEncryptedVaultDocument<
+        StoredKeyEntry,
+        unknown,
+        unknown,
+        unknown,
+        unknown
+      >();
       this.entries = pulled.document.keys.filter(
         (e) => e && typeof e.id === 'string' && isValidProviderId(e.provider) && e.credentials
       );
       normalizePriorities(this.entries);
       this.bindingsSetter(pulled.document.bindings);
+      this.volumesSetter(pulled.document.volumes);
+      this.snapshotLabelsSetter(pulled.document.snapshotLabels);
+      this.sandboxSecretsSetter(pulled.document.sandboxSecrets);
+      this.mcpTokensSetter(pulled.document.mcpTokens);
       this.vaultState = 'synced';
       this.lastSyncedAt = pulled.updatedAt;
       this.vaultMessage = pulled.exists

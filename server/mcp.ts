@@ -107,10 +107,12 @@ const MCP_TOOLS: McpToolEntry[] = [
       properties: {
         name: { type: 'string', description: 'Unique sandbox name (alphanumeric, hyphen, underscore).' },
         image: { type: 'string', description: 'Base runtime/image (default: node:22).' },
-        cpus: { type: 'number', description: 'Requested vCPUs (1-8, default: 2).' },
-        memoryMib: { type: 'number', description: 'Requested memory in MiB (128-4096, default: 512).' },
+        cpus: { type: 'number', description: 'Requested vCPUs (1-8, default: 2). Note: PandaStack compute is template-managed.' },
+        memoryMib: { type: 'number', description: 'Requested memory in MiB (128-4096, default: 512). Applied on Modal; Vercel allocates 2048 MiB per vCPU; Upstash maps to size tiers.' },
+        defaultCommand: { type: 'string', description: 'Optional default command shown in the Playground.' },
+        allowedHosts: { type: 'array', items: { type: 'string' }, description: 'Optional outbound domain allowlist enforced via Vercel Sandbox networkPolicy (empty or "*" allows all).' },
         env: { type: 'object', description: 'Environment variables as key/value strings.' },
-        volumes: { type: 'array', items: { type: 'string' }, description: 'Volume names to mount (supported on Modal).' },
+        volumes: { type: 'array', items: { type: 'string' }, description: 'Volume names to mount at /workspace/volumes/<name> (supported on Modal).' },
         routingKeyId: { type: 'string', description: 'Optional saved key ID to pin instead of automatic failover order.' },
       },
     },
@@ -121,6 +123,8 @@ const MCP_TOOLS: McpToolEntry[] = [
         image: optStr(args, 'image'),
         cpus: optNum(args, 'cpus'),
         memoryMib: optNum(args, 'memoryMib'),
+        defaultCommand: optStr(args, 'defaultCommand'),
+        allowedHosts: optStringArray(args, 'allowedHosts'),
         env: optStringRecord(args, 'env'),
         volumes: optStringArray(args, 'volumes'),
         routingKeyId: optStr(args, 'routingKeyId'),
@@ -177,14 +181,15 @@ const MCP_TOOLS: McpToolEntry[] = [
   },
   {
     name: 'sandbox_update_config',
-    description: 'Update non-secret environment variables (and vCPUs on providers that support live resize).',
+    description:
+      'Update non-secret environment variables, and on Vercel Sandbox also update vCPUs (2048 MiB RAM per vCPU) or outbound domain allowedHosts networkPolicy.',
     inputSchema: {
       type: 'object',
       required: ['name'],
       properties: {
         name: { type: 'string', description: 'Sandbox name.' },
         cpus: { type: 'number', description: 'vCPUs (1-8, Vercel Sandbox only).' },
-        memoryMib: { type: 'number', description: 'Memory in MiB (only supported if provider allows live resize).' },
+        allowedHosts: { type: 'array', items: { type: 'string' }, description: 'Outbound domain allowlist (Vercel Sandbox only; empty or "*" allows all).' },
         env: { type: 'object', description: 'Replacement environment variable map for subsequent commands.' },
       },
     },
@@ -192,7 +197,7 @@ const MCP_TOOLS: McpToolEntry[] = [
     handler: async (args) => ({
       sandbox: await sandboxManager.updateSandboxConfig(reqStr(args, 'name'), {
         cpus: optNum(args, 'cpus'),
-        memoryMib: optNum(args, 'memoryMib'),
+        allowedHosts: optStringArray(args, 'allowedHosts'),
         env: optStringRecord(args, 'env'),
       }),
     }),
@@ -410,13 +415,12 @@ const MCP_TOOLS: McpToolEntry[] = [
   },
   {
     name: 'volume_create',
-    description: 'Create a persistent shared volume on Modal.',
+    description: 'Create a persistent shared volume on Modal (mounted at /workspace/volumes/<name>).',
     inputSchema: {
       type: 'object',
       required: ['name'],
       properties: {
         name: { type: 'string', description: 'Unique volume name.' },
-        sizeLimitMib: { type: 'number', description: 'Display size quota metadata in MiB (64-8192).' },
         routingKeyId: { type: 'string', description: 'Optional Modal key ID.' },
       },
     },
@@ -424,7 +428,6 @@ const MCP_TOOLS: McpToolEntry[] = [
     handler: async (args) => ({
       volume: await sandboxManager.createVolume(
         reqStr(args, 'name'),
-        optNum(args, 'sizeLimitMib') ?? 512,
         optStr(args, 'routingKeyId')
       ),
     }),
@@ -445,6 +448,24 @@ const MCP_TOOLS: McpToolEntry[] = [
       await sandboxManager.deleteVolume(name);
       return { deleted: true, name };
     },
+  },
+
+  {
+    name: 'sandbox_reconcile',
+    description:
+      'Probe all bound remote sandboxes and Modal volumes to detect externally deleted resources. Pass prune: true to remove confirmed missing bindings (unreachable/auth errors are never pruned).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prune: {
+          type: 'boolean',
+          description: 'When true, remove confirmed missing bindings and volumes from the vault.',
+        },
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    handler: async (args) =>
+      sandboxManager.reconcileResources({ prune: args.prune === true }),
   },
 
   // Safe read-only router inspection (zero plaintext credentials)

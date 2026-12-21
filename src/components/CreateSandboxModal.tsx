@@ -20,6 +20,8 @@ interface CreateSandboxModalProps {
     image: string;
     cpus: number;
     memoryMib: number;
+    defaultCommand?: string;
+    allowedHosts?: string[];
     env: Record<string, string>;
     secrets: SandboxSecret[];
     volumes: string[];
@@ -55,9 +57,23 @@ export function CreateSandboxModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const enabledKeys = keys.filter((k) => k.enabled);
+  const chosenKey =
+    enabledKeys.find((k) => k.id === routingKeyId) ?? enabledKeys[0];
+  const chosenSchema = providers.find((p) => p.id === chosenKey?.provider);
+  const isVercel = chosenSchema?.id === 'vercel-sandbox';
+  const isPandaStack = chosenSchema?.id === 'pandastack';
+  const isUpstash = chosenSchema?.id === 'upstash-box';
+  const supportsVolumes = Boolean(chosenSchema?.capabilities.volumes);
+  const effectiveMemoryMib = isVercel ? cpus * 2048 : memoryMib;
 
   const selectedTemplate =
     STARTER_TEMPLATES.find((t) => t.id === templateId) ?? STARTER_TEMPLATES[0];
+
+  useEffect(() => {
+    if (!supportsVolumes && selectedVolumes.length > 0) {
+      setSelectedVolumes([]);
+    }
+  }, [supportsVolumes, selectedVolumes.length]);
 
   useEffect(() => {
     const tpl = STARTER_TEMPLATES.find((t) => t.id === templateId);
@@ -128,10 +144,11 @@ export function CreateSandboxModal({
         name: name.trim(),
         image,
         cpus,
-        memoryMib,
+        memoryMib: effectiveMemoryMib,
+        defaultCommand: selectedTemplate.defaultCommand,
         env,
         secrets,
-        volumes: selectedVolumes,
+        volumes: supportsVolumes ? selectedVolumes : [],
         routingKeyId: routingKeyId || undefined,
         files: selectedTemplate.files,
       });
@@ -246,33 +263,48 @@ export function CreateSandboxModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-[#a1a1aa]">vCPUs</label>
-              <input
-                type="number"
-                min={1}
-                max={8}
-                value={cpus}
-                onChange={(e) => setCpus(Number(e.target.value))}
-                className="h-10 w-full rounded-lg border border-white/[0.12] bg-[#12141a] px-3 font-mono text-sm text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none sm:h-9"
-              />
-            </div>
+          <div>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-[#a1a1aa]">vCPUs</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={8}
+                  disabled={isPandaStack}
+                  value={cpus}
+                  onChange={(e) => setCpus(Number(e.target.value))}
+                  className="h-10 w-full rounded-lg border border-white/[0.12] bg-[#12141a] px-3 font-mono text-sm text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none disabled:opacity-50 sm:h-9"
+                />
+              </div>
 
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-[#a1a1aa]">
-                Memory (MiB)
-              </label>
-              <input
-                type="number"
-                min={128}
-                max={4096}
-                step={128}
-                value={memoryMib}
-                onChange={(e) => setMemoryMib(Number(e.target.value))}
-                className="h-10 w-full rounded-lg border border-white/[0.12] bg-[#12141a] px-3 font-mono text-sm text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none sm:h-9"
-              />
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-[#a1a1aa]">
+                  Memory (MiB)
+                </label>
+                <input
+                  type="number"
+                  min={128}
+                  max={16384}
+                  step={128}
+                  disabled={isVercel || isPandaStack}
+                  value={effectiveMemoryMib}
+                  onChange={(e) => setMemoryMib(Number(e.target.value))}
+                  className="h-10 w-full rounded-lg border border-white/[0.12] bg-[#12141a] px-3 font-mono text-sm text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none disabled:opacity-50 sm:h-9"
+                />
+              </div>
             </div>
+            {chosenSchema && (
+              <p className="mt-1.5 text-[11px] text-[#71717a]">
+                {isVercel
+                  ? `Vercel Sandbox allocates 2048 MiB RAM per vCPU (${cpus * 2048} MiB).`
+                  : isUpstash
+                    ? `Upstash Box maps compute to tiers: small (<4 vCPU), medium (>=4 vCPU), or large (>=6 vCPU).`
+                    : isPandaStack
+                      ? 'PandaStack compute sizing is template-managed.'
+                      : 'Modal applies custom CPU and memory limits directly.'}
+              </p>
+            )}
           </div>
 
           <div>
@@ -288,9 +320,14 @@ export function CreateSandboxModal({
           </div>
 
           <div className="border-t border-white/[0.08] pt-4">
-            <div className="mb-2 text-xs font-medium text-[#a1a1aa]">
+            <div className="mb-1 text-xs font-medium text-[#a1a1aa]">
               Initial Secret (Redacted in Output)
             </div>
+            <p className="mb-2 text-[11px] text-[#71717a]">
+              {chosenSchema?.capabilities.networkPolicy
+                ? 'Encrypted in your private HF vault when configured. Allowed hosts also configure Vercel Sandbox outbound networkPolicy.'
+                : 'Encrypted in your private HF vault when configured and redacted in output. Outbound allowHosts policies are enforced on Vercel Sandbox only.'}
+            </p>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <input
                 type="text"
@@ -310,7 +347,7 @@ export function CreateSandboxModal({
                 type="text"
                 value={secretHost}
                 onChange={(e) => setSecretHost(e.target.value)}
-                placeholder="api.openai.com"
+                placeholder={chosenSchema?.capabilities.networkPolicy ? 'api.openai.com' : 'Host label (Vercel enforces)'}
                 className="h-9 rounded-lg border border-white/[0.1] bg-[#12141a] px-2.5 font-mono text-xs text-[#f4f4f5] placeholder-[#71717a] focus:border-[#f4f4f5] focus:outline-none"
               />
             </div>
@@ -367,10 +404,10 @@ export function CreateSandboxModal({
             )}
           </div>
 
-          {volumes.length > 0 && (
+          {supportsVolumes && volumes.length > 0 && (
             <div className="border-t border-white/[0.08] pt-4">
               <div className="mb-2 text-xs font-medium text-[#a1a1aa]">
-                Mount Persistent Volumes
+                Mount Persistent Volumes (Modal: /workspace/volumes/&lt;name&gt;)
               </div>
               <div className="flex flex-wrap gap-2">
                 {volumes.map((vol) => {

@@ -5,8 +5,10 @@ import type {
   FailoverAttempt,
   FileEntry,
   MaskedKeyEntry,
+  McpTokenRecord,
   ProviderId,
   ProviderSchema,
+  ReconcileReport,
   SandboxRecord,
   SandboxSecret,
   SnapshotRecord,
@@ -175,6 +177,8 @@ export const api = {
     image: string;
     cpus: number;
     memoryMib: number;
+    defaultCommand?: string;
+    allowedHosts?: string[];
     env: Record<string, string>;
     secrets: SandboxSecret[];
     volumes: string[];
@@ -191,6 +195,7 @@ export const api = {
     payload: {
       cpus?: number;
       memoryMib?: number;
+      allowedHosts?: string[];
       env?: Record<string, string>;
       secrets?: SandboxSecret[];
     }
@@ -300,14 +305,34 @@ export const api = {
 
   listVolumes: () => request<{ volumes: VolumeRecord[] }>('/api/volumes'),
 
-  createVolume: (name: string, sizeLimitMib: number) =>
+  createVolume: (name: string, routingKeyId?: string) =>
     request<{ volume: VolumeRecord }>('/api/volumes', {
       method: 'POST',
-      body: JSON.stringify({ name, sizeLimitMib }),
+      body: JSON.stringify({ name, routingKeyId }),
     }),
 
   deleteVolume: (name: string) =>
     request<{ deleted: boolean }>(`/api/volumes/${encodeURIComponent(name)}`, {
+      method: 'DELETE',
+    }),
+
+  reconcileResources: (prune = false) =>
+    request<ReconcileReport>('/api/sandboxes/reconcile', {
+      method: 'POST',
+      body: JSON.stringify({ prune }),
+    }),
+
+  listMcpTokens: () =>
+    request<{ tokens: McpTokenRecord[]; envKeyConfigured: boolean }>('/api/mcp/tokens'),
+
+  createMcpToken: (label: string) =>
+    request<{ token: McpTokenRecord; secret: string }>('/api/mcp/tokens', {
+      method: 'POST',
+      body: JSON.stringify({ label }),
+    }),
+
+  revokeMcpToken: (id: string) =>
+    request<{ deleted: boolean }>(`/api/mcp/tokens/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
 

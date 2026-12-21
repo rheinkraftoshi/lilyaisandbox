@@ -11,6 +11,7 @@ export interface ProviderCapabilities {
   fork: boolean;
   volumes: boolean;
   updateConfig: boolean;
+  networkPolicy: boolean;
 }
 
 export interface ProviderFieldSchema {
@@ -49,9 +50,10 @@ export const PROVIDERS: ProviderSchema[] = [
       fork: true,
       volumes: false,
       updateConfig: true,
+      networkPolicy: true,
     },
     capabilityNotes:
-      'Supports full microVM lifecycle, native filesystem API, snapshots, forks, and vCPU updates. Shared volumes are not exposed.',
+      'Supports full microVM lifecycle, native filesystem API, snapshots, forks, vCPU updates (2048 MiB RAM per vCPU), and domain-level outbound networkPolicy (allowHosts). Shared volumes are not exposed.',
     fields: [
       {
         key: 'token',
@@ -94,9 +96,10 @@ export const PROVIDERS: ProviderSchema[] = [
       fork: true,
       volumes: false,
       updateConfig: false,
+      networkPolicy: false,
     },
     capabilityNotes:
-      'Supports pause/resume, exec, native files API, snapshots, and snapshot-based restore/fork. Shared volumes and live resize are not supported.',
+      'Supports pause/resume, exec, native files API, snapshots, and snapshot-based restore/fork. Compute maps to small (<4 vCPU), medium (>=4 vCPU), or large (>=6 vCPU) tiers. Shared volumes, live resize, and outbound allowHosts policies are not supported.',
     fields: [
       {
         key: 'apiKey',
@@ -132,9 +135,10 @@ export const PROVIDERS: ProviderSchema[] = [
       fork: false,
       volumes: true,
       updateConfig: false,
+      networkPolicy: false,
     },
     capabilityNotes:
-      'Supports gVisor sandbox creation, remote exec, remote workspace files, and shared named volumes. Ephemeral sandboxes cannot pause/resume after termination.',
+      'Supports gVisor sandbox creation with custom CPU/memory, remote exec, remote workspace files, and shared named volumes mounted at /workspace/volumes/<name>. Ephemeral sandboxes cannot pause/resume, snapshot, fork, resize live, or enforce allowHosts policies.',
     fields: [
       {
         key: 'tokenId',
@@ -170,9 +174,10 @@ export const PROVIDERS: ProviderSchema[] = [
       fork: false,
       volumes: false,
       updateConfig: false,
+      networkPolicy: false,
     },
     capabilityNotes:
-      'Uses confirmed PandaStack REST endpoints (/v1/sandboxes create, list, exec, delete) and remote file operations over exec.',
+      'Uses confirmed PandaStack REST endpoints (/v1/sandboxes create, list, exec, delete) and remote file operations over exec. Compute is template-managed; pause/resume, snapshots, forks, volumes, live resize, and allowHosts policies are not supported.',
     fields: [
       {
         key: 'apiKey',

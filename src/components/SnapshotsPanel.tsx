@@ -43,23 +43,28 @@ export function SnapshotsPanel({
   };
 
   const requestRestore = (snap: SnapshotRecord) => {
+    const providerNote =
+      sandbox.routing.provider === 'upstash-box'
+        ? `This creates a new Upstash Box from the snapshot captured on ${new Date(snap.createdAt).toLocaleString()} and rebinds ${sandbox.name} to it.`
+        : `This replaces ${sandbox.name}'s remote state (workdir ${sandbox.workdir}) with the snapshot captured on ${new Date(snap.createdAt).toLocaleString()}.`;
     onConfirm({
       title: `Restore snapshot "${snap.label}"?`,
-      description: `This will overwrite all current files in ${sandbox.name}'s /workspace with the contents captured on ${new Date(snap.createdAt).toLocaleString()}.`,
-      confirmLabel: 'Restore Workspace',
+      description: providerNote,
+      confirmLabel: 'Restore Snapshot',
       destructive: false,
       onConfirm: async () => {
         await api.restoreSnapshot(sandbox.name, snap.id);
         await onRefresh();
-        onNotify('success', 'Workspace restored', snap.label);
+        onNotify('success', 'Snapshot restored', snap.label);
       },
     });
   };
 
   const requestDelete = (snap: SnapshotRecord) => {
+    const countNote = snap.fileCount !== undefined ? ` (${snap.fileCount} files)` : '';
     onConfirm({
       title: `Delete snapshot "${snap.label}"?`,
-      description: `Snapshot ${snap.id} (${snap.fileCount} files) will be permanently removed.`,
+      description: `Snapshot ${snap.id}${countNote} will be permanently removed.`,
       confirmLabel: 'Delete Snapshot',
       destructive: true,
       onConfirm: async () => {
@@ -124,9 +129,19 @@ export function SnapshotsPanel({
               <div className="min-w-0">
                 <div className="truncate text-sm font-medium text-[#f4f4f5]">{snap.label}</div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-xs text-[#71717a] tabular-nums">
-                  <span>{snap.fileCount} files</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{formatBytes(snap.sizeBytes)}</span>
+                  <span className="truncate">{snap.id}</span>
+                  {snap.fileCount !== undefined && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>{snap.fileCount} files</span>
+                    </>
+                  )}
+                  {snap.sizeBytes !== undefined && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>{formatBytes(snap.sizeBytes)}</span>
+                    </>
+                  )}
                   <span aria-hidden="true">·</span>
                   <span>{new Date(snap.createdAt).toLocaleString()}</span>
                 </div>

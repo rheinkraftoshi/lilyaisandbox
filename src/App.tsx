@@ -446,10 +446,16 @@ export function App() {
                                 className={
                                   sb.status === 'running'
                                     ? 'text-emerald-400'
-                                    : 'text-amber-400'
+                                    : sb.status === 'error'
+                                      ? 'text-red-400'
+                                      : 'text-amber-400'
                                 }
                               >
-                                {sb.status === 'running' ? 'Running' : 'Stopped'}
+                                {sb.status === 'running'
+                                  ? 'Running'
+                                  : sb.status === 'error'
+                                    ? 'Error'
+                                    : 'Stopped'}
                               </span>
                             </div>
                           </div>

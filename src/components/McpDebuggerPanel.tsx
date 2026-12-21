@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react';
-import { Check, Copy, Play, Trash2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Check, Copy, KeyRound, Play, RefreshCw, Trash2 } from 'lucide-react';
 import { api } from '../api';
-import type { McpTraceEntry, SandboxRecord } from '../types';
+import type { McpTokenRecord, McpTraceEntry, SandboxRecord } from '../types';
 
 interface McpDebuggerPanelProps {
   activeSandbox: SandboxRecord | null;
@@ -13,64 +13,100 @@ interface McpDebuggerPanelProps {
   compact?: boolean;
 }
 
-type ExportTab = 'claude' | 'cursor' | 'curl' | 'sdk' | 'cli';
-type MobileTab = 'request' | 'trace' | 'config';
+interface McpToolAnnotations {
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  idempotentHint?: boolean;
+  openWorldHint?: boolean;
+}
 
-const TOOL_PRESETS: Record<string, (sbName: string) => Record<string, unknown>> = {
-  sandbox_list: () => ({}),
-  sandbox_get: (sbName) => ({ name: sbName }),
-  sandbox_create: () => ({
-    name: `mcp-sb-${Math.random().toString(36).slice(2, 5)}`,
-    image: 'node:22',
-    cpus: 2,
-    memoryMib: 512,
-  }),
-  sandbox_start: (sbName) => ({ name: sbName }),
-  sandbox_stop: (sbName) => ({ name: sbName }),
-  sandbox_fork: (sbName) => ({
-    sourceName: sbName,
-    targetName: `${sbName}-fork`,
-  }),
-  sandbox_update_config: (sbName) => ({
-    name: sbName,
-    cpus: 2,
-    memoryMib: 512,
-  }),
-  sandbox_delete: (sbName) => ({ name: sbName }),
-  sandbox_exec: (sbName) => ({
-    name: sbName,
-    command: 'node hello.mjs || ls -la',
-    timeoutMs: 10000,
-  }),
-  sandbox_list_files: (sbName) => ({ name: sbName, dir: '' }),
-  sandbox_read_file: (sbName) => ({ name: sbName, path: 'README.md' }),
-  sandbox_write_file: (sbName) => ({
-    name: sbName,
-    path: 'mcp-note.txt',
-    content: 'Written via MCP tools/call\n',
-  }),
-  sandbox_mkdir: (sbName) => ({ name: sbName, path: 'src' }),
-  sandbox_delete_file: (sbName) => ({ name: sbName, path: 'mcp-note.txt' }),
-  sandbox_snapshot_list: (sbName) => ({ sandbox: sbName }),
-  sandbox_snapshot: (sbName) => ({ name: sbName, label: 'mcp-checkpoint' }),
-  sandbox_snapshot_restore: (sbName) => ({
-    name: sbName,
-    snapshotId: 'snap-id',
-  }),
-  sandbox_snapshot_delete: () => ({ snapshotId: 'snap-id' }),
-  volume_list: () => ({}),
-  volume_create: () => ({ name: 'mcp-data', sizeLimitMib: 512 }),
-  volume_delete: () => ({ name: 'mcp-data' }),
-  router_status: () => ({}),
-};
+interface McpToolSchema {
+  name: string;
+  description: string;
+  inputSchema: {
+    type: 'object';
+    properties?: Record<string, { type?: string; description?: string; enum?: unknown[] }>;
+    required?: string[];
+  };
+  annotations?: McpToolAnnotations;
+}
+
+type ExportTab = 'claude' | 'cursor' | 'curl' | 'ts';
+type MobileTab = 'request' | 'trace' | 'config';
 
 const EXPORT_SHORT_LABELS: Record<ExportTab, string> = {
   claude: 'Claude',
   cursor: 'Cursor',
   curl: 'cURL',
-  sdk: 'SDK',
-  cli: 'CLI',
+  ts: 'TS',
 };
+
+function buildExampleArgs(tool: McpToolSchema | undefined, sandbox: SandboxRecord | null): Record<string, unknown> {
+  if (!tool?.inputSchema?.properties) return {};
+  const sbName = sandbox?.name || 'my-sandbox';
+  const defaultCmd = sandbox?.defaultCommand || 'ls -la';
+  const required = new Set(tool.inputSchema.required ?? []);
+  const out: Record<string, unknown> = {};
+
+  for (const [key, prop] of Object.entries(tool.inputSchema.properties)) {
+    // Always populate required fields plus a few helpful common fields.
+    const include =
+      required.has(key) ||
+      (tool.name === 'sandbox_create' && (key === 'image' || key === 'cpus')) ||
+      (tool.name === 'sandbox_update_config' && (key === 'cpus' || key === 'allowedHosts')) ||
+      (tool.name === 'sandbox_exec' && key === 'timeoutMs') ||
+      (tool.name === 'sandbox_list_files' && key === 'dir') ||
+      (tool.name === 'sandbox_snapshot' && key === 'label') ||
+      (tool.name === 'sandbox_snapshot_list' && key === 'sandbox');
+
+    if (!include) continue;
+
+    if (key === 'name') {
+      out[key] = tool.name === 'sandbox_create'
+        ? `mcp-sb-${Math.random().toString(36).slice(2, 5)}`
+        : tool.name === 'volume_create' || tool.name === 'volume_delete'
+          ? 'mcp-data'
+          : sbName;
+    } else if (key === 'sourceName' || key === 'sandbox') {
+      out[key] = sbName;
+    } else if (key === 'targetName') {
+      out[key] = `${sbName}-fork`;
+    } else if (key === 'command') {
+      out[key] = defaultCmd;
+    } else if (key === 'image') {
+      out[key] = 'node:22';
+    } else if (key === 'cpus') {
+      out[key] = sandbox?.cpus ?? 2;
+    } else if (key === 'timeoutMs') {
+      out[key] = 10000;
+    } else if (key === 'dir') {
+      out[key] = '';
+    } else if (key === 'path') {
+      out[key] = tool.name === 'sandbox_mkdir' ? 'src' : 'README.md';
+    } else if (key === 'content') {
+      out[key] = 'Written via MCP tools/call\n';
+    } else if (key === 'label') {
+      out[key] = 'mcp-checkpoint';
+    } else if (key === 'snapshotId') {
+      out[key] = 'snap-id';
+    } else if (key === 'allowedHosts') {
+      out[key] = sandbox?.allowedHosts ?? [];
+    } else if (prop?.type === 'number') {
+      out[key] = 1;
+    } else if (prop?.type === 'array') {
+      out[key] = [];
+    } else if (prop?.type === 'object') {
+      out[key] = {};
+    } else if (prop?.type === 'boolean') {
+      out[key] = false;
+    } else if (Array.isArray(prop?.enum) && prop.enum.length > 0) {
+      out[key] = prop.enum[0];
+    } else {
+      out[key] = '';
+    }
+  }
+  return out;
+}
 
 export function McpDebuggerPanel({
   activeSandbox,
@@ -81,27 +117,109 @@ export function McpDebuggerPanel({
   onNotify,
   compact = false,
 }: McpDebuggerPanelProps) {
-  const defaultSandboxName = activeSandbox?.name || 'my-sandbox';
+  const [tools, setTools] = useState<McpToolSchema[]>([]);
+  const [toolsLoading, setToolsLoading] = useState(true);
+  const [toolsError, setToolsError] = useState<string | null>(null);
   const [method, setMethod] = useState<'initialize' | 'tools/list' | 'tools/call'>('tools/call');
-  const [toolName, setToolName] = useState('sandbox_exec');
-  const [argsJson, setArgsJson] = useState(
-    JSON.stringify(TOOL_PRESETS.sandbox_exec(defaultSandboxName), null, 2)
-  );
+  const [toolName, setToolName] = useState('');
+  const [argsJson, setArgsJson] = useState('{}');
   const [sending, setSending] = useState(false);
   const [exportTab, setExportTab] = useState<ExportTab>('claude');
   const [mobileTab, setMobileTab] = useState<MobileTab>('request');
   const [copied, setCopied] = useState<string | null>(null);
+  const [mcpTokens, setMcpTokens] = useState<McpTokenRecord[]>([]);
+  const [envKeyConfigured, setEnvKeyConfigured] = useState(false);
+  const [newTokenLabel, setNewTokenLabel] = useState('');
+  const [creatingToken, setCreatingToken] = useState(false);
+  const [revealedSecret, setRevealedSecret] = useState<string | null>(null);
+
+  const loadTokens = useCallback(async () => {
+    try {
+      const res = await api.listMcpTokens();
+      setMcpTokens(res.tokens);
+      setEnvKeyConfigured(res.envKeyConfigured);
+    } catch {
+      // Ignore quietly if locked/transient
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadTokens();
+  }, [loadTokens]);
+
+  const handleCreateToken = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreatingToken(true);
+    try {
+      const res = await api.createMcpToken(newTokenLabel.trim() || 'MCP Client');
+      setNewTokenLabel('');
+      setRevealedSecret(res.secret);
+      await loadTokens();
+      onNotify('success', 'MCP token created', 'Copy it now — it will not be shown again.');
+    } catch (err) {
+      onNotify('error', 'Failed to create token', err instanceof Error ? err.message : String(err));
+    } finally {
+      setCreatingToken(false);
+    }
+  };
+
+  const handleRevokeToken = async (token: McpTokenRecord) => {
+    try {
+      await api.revokeMcpToken(token.id);
+      await loadTokens();
+      onNotify('info', 'MCP token revoked', token.label);
+    } catch (err) {
+      onNotify('error', 'Failed to revoke token', err instanceof Error ? err.message : String(err));
+    }
+  };
 
   const origin =
     typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
   const mcpEndpoint = `${origin}/api/mcp`;
 
+  const selectedTool = useMemo(
+    () => tools.find((t) => t.name === toolName),
+    [tools, toolName]
+  );
+
+  const loadTools = useCallback(async () => {
+    setToolsLoading(true);
+    setToolsError(null);
+    try {
+      const res = await api.callMcp('tools/list');
+      const result = res.result as { tools?: McpToolSchema[] } | undefined;
+      const list = Array.isArray(result?.tools) ? result.tools : [];
+      setTools(list);
+      setToolName((prev) => {
+        const chosenName =
+          prev && list.some((t) => t.name === prev)
+            ? prev
+            : list.some((t) => t.name === 'sandbox_exec')
+              ? 'sandbox_exec'
+              : list[0]?.name ?? '';
+        const chosen = list.find((t) => t.name === chosenName);
+        if (chosen && !prev) {
+          setArgsJson(JSON.stringify(buildExampleArgs(chosen, activeSandbox), null, 2));
+        }
+        return chosenName;
+      });
+    } catch (err) {
+      setToolsError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setToolsLoading(false);
+    }
+  }, [activeSandbox]);
+
+  useEffect(() => {
+    void loadTools();
+    // Fetch live registry from /api/mcp once on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleSelectTool = (nextTool: string) => {
     setToolName(nextTool);
-    const factory = TOOL_PRESETS[nextTool];
-    if (factory) {
-      setArgsJson(JSON.stringify(factory(defaultSandboxName), null, 2));
-    }
+    const schema = tools.find((t) => t.name === nextTool);
+    setArgsJson(JSON.stringify(buildExampleArgs(schema, activeSandbox), null, 2));
   };
 
   const handleSend = async (e: React.FormEvent) => {
@@ -111,6 +229,9 @@ export function McpDebuggerPanel({
     let params: Record<string, unknown> = {};
     try {
       if (method === 'tools/call') {
+        if (!toolName) {
+          throw new Error('Select a tool from the live MCP registry first.');
+        }
         params = { name: toolName, arguments: JSON.parse(argsJson) };
       }
       const res = await api.callMcp(method, params);
@@ -121,6 +242,12 @@ export function McpDebuggerPanel({
             typeof res.result === 'object' &&
             (res.result as { isError?: boolean }).isError)
       );
+      if (method === 'tools/list' && !isToolError) {
+        const result = res.result as { tools?: McpToolSchema[] } | undefined;
+        if (Array.isArray(result?.tools)) {
+          setTools(result.tools);
+        }
+      }
       onAddTrace({
         id: `trace-${Date.now()}`,
         method,
@@ -160,9 +287,8 @@ export function McpDebuggerPanel({
 
   const exportSnippets = useMemo<Record<ExportTab, { label: string; code: string }>>(() => {
     const sbName = activeSandbox?.name || 'my-sandbox';
-    const sbImage = activeSandbox?.image || 'node:22';
-    const cpus = activeSandbox?.cpus || 2;
-    const mem = activeSandbox?.memoryMib || 512;
+    const sbCmd = activeSandbox?.defaultCommand || 'ls -la';
+    const tokenHint = revealedSecret || '<mcp-api-token>';
 
     return {
       claude: {
@@ -174,7 +300,7 @@ export function McpDebuggerPanel({
                 url: mcpEndpoint,
                 transport: 'http',
                 headers: {
-                  Authorization: 'Bearer <session-token>',
+                  Authorization: `Bearer ${tokenHint}`,
                 },
               },
             },
@@ -192,7 +318,7 @@ export function McpDebuggerPanel({
                 type: 'http',
                 url: mcpEndpoint,
                 headers: {
-                  Authorization: 'Bearer <session-token>',
+                  Authorization: `Bearer ${tokenHint}`,
                 },
               },
             },
@@ -205,7 +331,7 @@ export function McpDebuggerPanel({
         label: 'HTTP JSON-RPC',
         code: `curl -X POST ${mcpEndpoint} \\
   -H "Content-Type: application/json" \\
-  -H "Authorization: Bearer <session-token>" \\
+  -H "Authorization: Bearer ${tokenHint}" \\
   -d '{
     "jsonrpc": "2.0",
     "id": 1,
@@ -214,30 +340,33 @@ export function McpDebuggerPanel({
       "name": "sandbox_exec",
       "arguments": {
         "name": "${sbName}",
-        "command": "node hello.mjs"
+        "command": ${JSON.stringify(sbCmd)}
       }
     }
   }'`,
       },
-      sdk: {
-        label: 'TypeScript SDK',
-        code: `import { Sandbox } from "microsandbox";
-
-const sandbox = await Sandbox.builder("${sbName}")
-  .image("${sbImage}")
-  .cpus(${cpus})
-  .memory(${mem})
-  .create();
-
-const output = await sandbox.exec("node", ["hello.mjs"]);
-console.log(output.stdoutText());`,
-      },
-      cli: {
-        label: 'CLI',
-        code: `msb run ${sbImage} --name ${sbName} --cpus ${cpus} --memory ${mem}`,
+      ts: {
+        label: 'TypeScript (fetch JSON-RPC)',
+        code: `const res = await fetch("${mcpEndpoint}", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    Authorization: \`Bearer \${process.env.MCP_API_KEY}\`,
+  },
+  body: JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: {
+      name: "sandbox_exec",
+      arguments: { name: "${sbName}", command: ${JSON.stringify(sbCmd)} },
+    },
+  }),
+});
+console.log(await res.json());`,
       },
     };
-  }, [activeSandbox, mcpEndpoint]);
+  }, [activeSandbox, mcpEndpoint, revealedSecret]);
 
   const handleCopy = (key: string, value: string) => {
     navigator.clipboard.writeText(value);
@@ -261,7 +390,9 @@ console.log(output.stdoutText());`,
               <div className="flex items-center gap-2 text-xs text-[#71717a]">
                 <span>MCP</span>
                 <span aria-hidden="true">/</span>
-                <span className="font-mono text-[#a1a1aa]">JSON-RPC 2.0</span>
+                <span className="font-mono text-[#a1a1aa]">
+                  JSON-RPC 2.0{tools.length > 0 ? ` · ${tools.length} tools` : ''}
+                </span>
               </div>
               <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#f4f4f5] sm:text-3xl">
                 MCP Server
@@ -381,27 +512,61 @@ console.log(output.stdoutText());`,
               {method === 'tools/call' ? (
                 <div className="space-y-4">
                   <div>
-                    <label className="mb-1.5 block text-xs text-[#a1a1aa]">
-                      Tool
-                    </label>
-                    <select
-                      value={toolName}
-                      onChange={(e) => handleSelectTool(e.target.value)}
-                      className="h-10 w-full rounded-lg border border-white/[0.12] bg-[#12141a] px-3 font-mono text-xs text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none sm:h-9"
-                    >
-                      {Object.keys(TOOL_PRESETS).map((t) => (
-                        <option key={t} value={t}>
-                          {t}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <label className="block text-xs text-[#a1a1aa]">
+                        Tool (live from /api/mcp)
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => void loadTools()}
+                        disabled={toolsLoading}
+                        className="inline-flex items-center gap-1 text-[11px] text-[#71717a] hover:text-[#f4f4f5] disabled:opacity-50"
+                      >
+                        <RefreshCw className={`h-3 w-3 ${toolsLoading ? 'animate-spin' : ''}`} />
+                        Refresh
+                      </button>
+                    </div>
+                    {toolsError ? (
+                      <div className="rounded-lg border border-red-500/30 bg-red-950/20 px-3 py-2 text-xs text-red-300">
+                        Failed to load tools from /api/mcp: {toolsError}
+                      </div>
+                    ) : (
+                      <select
+                        value={toolName}
+                        disabled={toolsLoading || tools.length === 0}
+                        onChange={(e) => handleSelectTool(e.target.value)}
+                        className="h-10 w-full rounded-lg border border-white/[0.12] bg-[#12141a] px-3 font-mono text-xs text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none disabled:opacity-50 sm:h-9"
+                      >
+                        {tools.length === 0 ? (
+                          <option value="">
+                            {toolsLoading ? 'Loading tools...' : 'No tools returned'}
+                          </option>
+                        ) : (
+                          tools.map((t) => (
+                            <option key={t.name} value={t.name}>
+                              {t.name}
+                            </option>
+                          ))
+                        )}
+                      </select>
+                    )}
+                    {selectedTool && (
+                      <p className="mt-1.5 text-[11px] leading-relaxed text-[#71717a]">
+                        {selectedTool.description}
+                        {selectedTool.annotations?.destructiveHint
+                          ? ' · destructive'
+                          : selectedTool.annotations?.readOnlyHint
+                            ? ' · read-only'
+                            : ''}
+                      </p>
+                    )}
                   </div>
                   <div>
                     <label className="mb-1.5 block text-xs text-[#a1a1aa]">
                       Arguments (JSON)
                     </label>
                     <textarea
-                      rows={5}
+                      rows={6}
                       value={argsJson}
                       onChange={(e) => setArgsJson(e.target.value)}
                       spellCheck={false}
@@ -421,7 +586,7 @@ console.log(output.stdoutText());`,
                 </span>
                 <button
                   type="submit"
-                  disabled={sending}
+                  disabled={sending || (method === 'tools/call' && !toolName)}
                   className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#f4f4f5] px-5 text-xs font-semibold text-[#0a0b0e] transition-colors hover:bg-white whitespace-nowrap shrink-0 disabled:opacity-50 sm:h-9 sm:w-auto"
                 >
                   <Play className="h-3.5 w-3.5" />
@@ -505,7 +670,7 @@ console.log(output.stdoutText());`,
           </section>
         </div>
 
-        {/* Right Column: Client Config & SDK Export */}
+        {/* Right Column: Client Config */}
         <section
           className={
             compact
@@ -573,6 +738,107 @@ console.log(output.stdoutText());`,
           <pre className="mt-2 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#12141a] p-4 font-mono text-xs leading-relaxed text-[#e4e4e7]">
             {exportSnippets[exportTab].code}
           </pre>
+
+          {/* Scoped Revocable MCP API Tokens */}
+          <div className="mt-8 border-t border-white/[0.08] pt-6">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-3.5 w-3.5 text-[#a1a1aa]" />
+                <h3 className="text-sm font-semibold text-[#f4f4f5]">MCP API Tokens</h3>
+              </div>
+              {envKeyConfigured && (
+                <span className="font-mono text-[11px] text-emerald-400">MCP_API_KEY active</span>
+              )}
+            </div>
+            <p className="mt-1 text-xs text-[#71717a]">
+              Scoped to <code className="text-[#a1a1aa]">POST /api/mcp</code> only (cannot read keys or manage the vault). Only SHA-256 digests are persisted.
+            </p>
+
+            <form onSubmit={handleCreateToken} className="mt-3 flex items-center gap-2">
+              <input
+                type="text"
+                value={newTokenLabel}
+                onChange={(e) => setNewTokenLabel(e.target.value)}
+                placeholder="Label (e.g. Claude Desktop)"
+                className="h-9 min-w-0 flex-1 rounded-lg border border-white/[0.12] bg-[#12141a] px-3 text-xs text-[#f4f4f5] placeholder-[#71717a] focus:border-[#f4f4f5] focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={creatingToken}
+                className="h-9 shrink-0 rounded-lg bg-[#f4f4f5] px-3.5 text-xs font-semibold text-[#0a0b0e] hover:bg-white whitespace-nowrap disabled:opacity-50"
+              >
+                {creatingToken ? 'Creating...' : 'Create'}
+              </button>
+            </form>
+
+            {revealedSecret && (
+              <div className="mt-3 rounded-lg border border-emerald-500/30 bg-emerald-950/20 p-3">
+                <div className="flex items-center justify-between gap-2 text-xs text-emerald-300">
+                  <span className="font-medium">Copy your new token now (shown once)</span>
+                  <button
+                    type="button"
+                    onClick={() => setRevealedSecret(null)}
+                    className="text-[11px] text-emerald-200/80 hover:text-white"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+                <div className="mt-2 flex items-center gap-2">
+                  <code className="min-w-0 flex-1 break-all rounded bg-black/40 px-2.5 py-1.5 font-mono text-[11px] text-[#f4f4f5]">
+                    {revealedSecret}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy('new-token', revealedSecret)}
+                    className="inline-flex h-8 shrink-0 items-center gap-1 rounded border border-white/[0.12] px-2.5 text-xs text-[#f4f4f5] hover:bg-[#181b23]"
+                  >
+                    {copied === 'new-token' ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    Copy
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {mcpTokens.length === 0 ? (
+              <p className="mt-4 text-xs text-[#71717a]">
+                No custom MCP tokens created yet.
+              </p>
+            ) : (
+              <div className="mt-4 divide-y divide-white/[0.08] border-t border-b border-white/[0.08]">
+                {mcpTokens.map((tok) => (
+                  <div key={tok.id} className="flex items-center justify-between gap-3 py-2.5">
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-medium text-[#f4f4f5]">
+                        {tok.label}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 font-mono text-[11px] text-[#71717a] tabular-nums">
+                        <span>{tok.prefix}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {tok.lastUsedAt
+                            ? `Used ${new Date(tok.lastUsedAt).toLocaleDateString()}`
+                            : 'Unused'}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleRevokeToken(tok)}
+                      aria-label={`Revoke token ${tok.label}`}
+                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-white/[0.08] px-2.5 text-[11px] text-[#a1a1aa] hover:border-red-500/30 hover:bg-red-950/30 hover:text-red-400"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      Revoke
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </section>
       </div>
     </div>

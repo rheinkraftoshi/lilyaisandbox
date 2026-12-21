@@ -2,9 +2,10 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { authManager, requireAuth } from './server/auth.ts';
+import { authManager, requireAuth, requireMcpAuth } from './server/auth.ts';
 import { keyManager } from './server/keyManager.ts';
 import { invokeMcpTool, listMcpTools } from './server/mcp.ts';
+import { mcpTokenManager } from './server/mcpTokens.ts';
 import { sandboxManager } from './server/sandboxManager.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -65,8 +66,161 @@ app.post('/api/auth/logout', (req: Request, res: Response) => {
   res.json({ loggedOut: true });
 });
 
-// Protect every subsequent /api/* route with server-verified bearer session auth
+// MCP JSON-RPC 2.0 Endpoint — accepts either a 12h workspace session token OR a scoped revocable MCP token.
+// Registered BEFORE app.use('/api', requireAuth) so MCP tokens NEVER grant access to admin/key/vault routes.
+app.post('/api/mcp', requireMcpAuth, async (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as {
+    jsonrpc?: string;
+    id?: string | number | null;
+    method?: unknown;
+    params?: Record<string, unknown>;
+  };
+  const hasId = Object.prototype.hasOwnProperty.call(body, 'id') && body.id !== undefined;
+  const id = body.id ?? null;
+  const method = typeof body.method === 'string' ? body.method : '';
+  const params =
+    body.params && typeof body.params === 'object' && !Array.isArray(body.params)
+      ? body.params
+      : {};
+
+  // Handle JSON-RPC notifications (no id, no response body)
+  if (!hasId && method.startsWith('notifications/')) {
+    res.status(204).end();
+    return;
+  }
+
+  if (!method) {
+    res.status(400).json({
+      jsonrpc: '2.0',
+      id,
+      error: { code: -32600, message: 'Invalid Request: missing method.' },
+    });
+    return;
+  }
+
+  try {
+    if (method === 'initialize') {
+      const requestedVersion =
+        typeof params.protocolVersion === 'string' && params.protocolVersion.trim()
+          ? params.protocolVersion.trim()
+          : '2024-11-05';
+      res.json({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          protocolVersion: requestedVersion,
+          serverInfo: { name: 'lilyaisandbox-mcp', version: '1.0.0' },
+          capabilities: {
+            tools: { listChanged: false },
+          },
+        },
+      });
+      return;
+    }
+
+    if (method === 'ping') {
+      res.json({ jsonrpc: '2.0', id, result: {} });
+      return;
+    }
+
+    if (method === 'tools/list') {
+      res.json({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          tools: listMcpTools(),
+        },
+      });
+      return;
+    }
+
+    if (method === 'tools/call') {
+      const toolName = typeof params.name === 'string' ? params.name.trim() : '';
+      if (!toolName) {
+        res.status(400).json({
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32602, message: 'Invalid params: tool "name" is required.' },
+        });
+        return;
+      }
+
+      const rawArgs = params.arguments;
+      const args =
+        rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)
+          ? (rawArgs as Record<string, unknown>)
+          : {};
+
+      const outcome = await invokeMcpTool(toolName, args);
+      if (!outcome.found) {
+        res.status(400).json({
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32601, message: `Unknown tool: ${toolName}` },
+        });
+        return;
+      }
+
+      res.json({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          content: [{ type: 'text', text: JSON.stringify(outcome.payload, null, 2) }],
+          structuredContent: outcome.payload,
+          isError: outcome.isError,
+        },
+      });
+      return;
+    }
+
+    res.status(400).json({
+      jsonrpc: '2.0',
+      id,
+      error: { code: -32601, message: `Method not found: ${method}` },
+    });
+  } catch (err) {
+    res.status(500).json({
+      jsonrpc: '2.0',
+      id,
+      error: {
+        code: -32603,
+        message: err instanceof Error ? err.message : String(err),
+      },
+    });
+  }
+});
+
+// Protect every subsequent /api/* route with full workspace bearer session auth
 app.use('/api', requireAuth);
+
+// Scoped revocable MCP API token management (session-only)
+app.get('/api/mcp/tokens', async (_req: Request, res: Response) => {
+  try {
+    const payload = await mcpTokenManager.listTokens();
+    res.json(payload);
+  } catch (err) {
+    sendError(res, err, 500);
+  }
+});
+
+app.post('/api/mcp/tokens', async (req: Request, res: Response) => {
+  try {
+    const label = typeof req.body?.label === 'string' ? req.body.label : 'MCP Client';
+    const created = await mcpTokenManager.createToken(label);
+    res.status(201).json(created);
+  } catch (err) {
+    sendError(res, err, 400);
+  }
+});
+
+app.delete('/api/mcp/tokens/:id', async (req: Request, res: Response) => {
+  try {
+    await mcpTokenManager.revokeToken(String(req.params.id));
+    res.json({ deleted: true });
+  } catch (err) {
+    sendError(res, err, 404);
+  }
+});
 
 // Multi-provider Keys & Encrypted HF Vault
 app.get('/api/keys', async (_req: Request, res: Response) => {
@@ -159,6 +313,16 @@ app.post('/api/sandboxes', async (req: Request, res: Response) => {
       body as Parameters<typeof sandboxManager.createSandbox>[0]
     );
     res.status(201).json(created);
+  } catch (err) {
+    sendError(res, err, 400);
+  }
+});
+
+app.post('/api/sandboxes/reconcile', async (req: Request, res: Response) => {
+  try {
+    const prune = req.body?.prune === true;
+    const report = await sandboxManager.reconcileResources({ prune });
+    res.json(report);
   } catch (err) {
     sendError(res, err, 400);
   }
@@ -342,12 +506,11 @@ app.get('/api/volumes', async (_req: Request, res: Response) => {
 app.post('/api/volumes', async (req: Request, res: Response) => {
   try {
     const name = String(req.body?.name ?? '');
-    const sizeLimitMib = req.body?.sizeLimitMib ? Number(req.body.sizeLimitMib) : 512;
     const routingKeyId =
       typeof req.body?.routingKeyId === 'string' && req.body.routingKeyId
         ? req.body.routingKeyId
         : undefined;
-    const volume = await sandboxManager.createVolume(name, sizeLimitMib, routingKeyId);
+    const volume = await sandboxManager.createVolume(name, routingKeyId);
     res.status(201).json({ volume });
   } catch (err) {
     sendError(res, err, 400);
@@ -363,128 +526,7 @@ app.delete('/api/volumes/:name', async (req: Request, res: Response) => {
   }
 });
 
-// MCP JSON-RPC 2.0 Endpoint (exposes all sandbox, filesystem, snapshot, volume, and router tools)
-app.post('/api/mcp', async (req: Request, res: Response) => {
-  const body = (req.body ?? {}) as {
-    jsonrpc?: string;
-    id?: string | number | null;
-    method?: unknown;
-    params?: Record<string, unknown>;
-  };
-  const hasId = Object.prototype.hasOwnProperty.call(body, 'id') && body.id !== undefined;
-  const id = body.id ?? null;
-  const method = typeof body.method === 'string' ? body.method : '';
-  const params =
-    body.params && typeof body.params === 'object' && !Array.isArray(body.params)
-      ? body.params
-      : {};
 
-  // Handle JSON-RPC notifications (no id, no response body)
-  if (!hasId && method.startsWith('notifications/')) {
-    res.status(204).end();
-    return;
-  }
-
-  if (!method) {
-    res.status(400).json({
-      jsonrpc: '2.0',
-      id,
-      error: { code: -32600, message: 'Invalid Request: missing method.' },
-    });
-    return;
-  }
-
-  try {
-    if (method === 'initialize') {
-      const requestedVersion =
-        typeof params.protocolVersion === 'string' && params.protocolVersion.trim()
-          ? params.protocolVersion.trim()
-          : '2024-11-05';
-      res.json({
-        jsonrpc: '2.0',
-        id,
-        result: {
-          protocolVersion: requestedVersion,
-          serverInfo: { name: 'lilyaisandbox-mcp', version: '1.0.0' },
-          capabilities: {
-            tools: { listChanged: false },
-          },
-        },
-      });
-      return;
-    }
-
-    if (method === 'ping') {
-      res.json({ jsonrpc: '2.0', id, result: {} });
-      return;
-    }
-
-    if (method === 'tools/list') {
-      res.json({
-        jsonrpc: '2.0',
-        id,
-        result: {
-          tools: listMcpTools(),
-        },
-      });
-      return;
-    }
-
-    if (method === 'tools/call') {
-      const toolName = typeof params.name === 'string' ? params.name.trim() : '';
-      if (!toolName) {
-        res.status(400).json({
-          jsonrpc: '2.0',
-          id,
-          error: { code: -32602, message: 'Invalid params: tool "name" is required.' },
-        });
-        return;
-      }
-
-      const rawArgs = params.arguments;
-      const args =
-        rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)
-          ? (rawArgs as Record<string, unknown>)
-          : {};
-
-      const outcome = await invokeMcpTool(toolName, args);
-      if (!outcome.found) {
-        res.status(400).json({
-          jsonrpc: '2.0',
-          id,
-          error: { code: -32601, message: `Unknown tool: ${toolName}` },
-        });
-        return;
-      }
-
-      res.json({
-        jsonrpc: '2.0',
-        id,
-        result: {
-          content: [{ type: 'text', text: JSON.stringify(outcome.payload, null, 2) }],
-          structuredContent: outcome.payload,
-          isError: outcome.isError,
-        },
-      });
-      return;
-    }
-
-    res.status(400).json({
-      jsonrpc: '2.0',
-      id,
-      error: { code: -32601, message: `Method not found: ${method}` },
-    });
-  } catch (err) {
-    res.status(500).json({
-      jsonrpc: '2.0',
-      id,
-      error: {
-        code: -32603,
-        message: err instanceof Error ? err.message : String(err),
-      },
-    });
-  }
-});
 
 // Mount Vite in development, or serve dist in production
 if (process.env.NODE_ENV === 'production') {

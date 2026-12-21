@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import { keyManager } from './keyManager.ts';
 import {
+  checkModalVolumeExists,
+  checkRemoteSandboxExists,
   createSandboxRemote,
   createSnapshotRemote,
   createVolumeRemote,
@@ -22,6 +24,7 @@ import {
   updateConfigRemote,
   writeFileRemote,
   type RemoteFileEntry,
+  type RemotePresenceState,
   type RemoteSandboxStatus,
 } from './providerAdapters.ts';
 import {
@@ -71,6 +74,8 @@ export interface SandboxBinding {
   cpus: number;
   memoryMib: number;
   workdir: string;
+  defaultCommand?: string;
+  allowedHosts: string[];
   env: Record<string, string>;
   volumes: string[];
   parentSandbox?: string;
@@ -93,8 +98,8 @@ export interface SnapshotRecord {
   sandboxName: string;
   label: string;
   image: string;
-  fileCount: number;
-  sizeBytes: number;
+  sizeBytes?: number;
+  fileCount?: number;
   createdAt: string;
 }
 
@@ -103,10 +108,9 @@ export interface VolumeRecord {
   provider: ProviderId;
   keyId: string;
   keyLabel: string;
-  sizeLimitMib: number;
   createdAt: string;
-  fileCount: number;
-  sizeBytes: number;
+  fileCount?: number;
+  sizeBytes?: number;
 }
 
 export interface FileEntry extends RemoteFileEntry {}
@@ -116,6 +120,31 @@ export interface FailoverAttempt {
   keyLabel: string;
   provider: ProviderId;
   error: string;
+}
+
+export interface ReconcileSandboxEntry {
+  name: string;
+  remoteId: string;
+  provider: ProviderId;
+  state: RemotePresenceState;
+  pruned: boolean;
+  message?: string;
+}
+
+export interface ReconcileVolumeEntry {
+  name: string;
+  provider: ProviderId;
+  state: 'exists' | 'missing' | 'unreachable';
+  pruned: boolean;
+  message?: string;
+}
+
+export interface ReconcileReport {
+  checkedAt: string;
+  sandboxes: ReconcileSandboxEntry[];
+  volumes: ReconcileVolumeEntry[];
+  prunedSandboxes: string[];
+  prunedVolumes: string[];
 }
 
 const SAFE_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
@@ -147,14 +176,27 @@ function redactAllSecrets(
   return output;
 }
 
+function extractAllowedHosts(secrets: SandboxSecret[]): string[] {
+  const hosts = new Set<string>();
+  for (const s of secrets) {
+    for (const h of s.allowHosts) {
+      const cleaned = h.trim().toLowerCase();
+      if (cleaned) hosts.add(cleaned);
+    }
+  }
+  return Array.from(hosts);
+}
+
 class SandboxManager {
-  // Non-secret bindings live in memory and optionally sync to the encrypted private HF vault.
+  // Non-secret bindings, volumes, and snapshot labels live in memory and sync to the encrypted private HF vault.
   private bindings: SandboxBinding[] = [];
-  // Sandbox secrets & recent exec logs stay strictly in server memory (never written to disk).
+  private volumes: VolumeRecord[] = [];
+  private snapshotLabels = new Map<string, string>();
+  // Sandbox secrets live in memory and sync encrypted inside the private HF vault (never plaintext on disk).
+  // Recent exec logs stay strictly in server memory.
   private runtimeSecrets = new Map<string, SandboxSecret[]>();
   private runtimeExecHistory = new Map<string, ExecRecord[]>();
   private runtimeExecCounts = new Map<string, number>();
-  private runtimeVolumes: VolumeRecord[] = [];
   private statusCache = new Map<string, { status: SandboxStatus; workdir: string; statusMessage?: string; at: number }>();
 
   constructor() {
@@ -162,15 +204,82 @@ class SandboxManager {
       () => this.bindings,
       (loaded) => {
         if (!Array.isArray(loaded)) return;
-        this.bindings = loaded.filter((b): b is SandboxBinding => {
-          if (!b || typeof b !== 'object') return false;
-          const item = b as Partial<SandboxBinding>;
+        this.bindings = loaded
+          .filter((b): b is SandboxBinding => {
+            if (!b || typeof b !== 'object') return false;
+            const item = b as Partial<SandboxBinding>;
+            return (
+              typeof item.name === 'string' &&
+              typeof item.remoteId === 'string' &&
+              Boolean(item.routing && isValidProviderId(item.routing.provider) && item.routing.keyId)
+            );
+          })
+          .map((b) => ({
+            ...b,
+            allowedHosts: Array.isArray(b.allowedHosts) ? b.allowedHosts : [],
+          }));
+      }
+    );
+
+    keyManager.registerVolumesStore(
+      () => this.volumes,
+      (loaded) => {
+        if (!Array.isArray(loaded)) return;
+        this.volumes = loaded.filter((v): v is VolumeRecord => {
+          if (!v || typeof v !== 'object') return false;
+          const item = v as Partial<VolumeRecord>;
           return (
             typeof item.name === 'string' &&
-            typeof item.remoteId === 'string' &&
-            Boolean(item.routing && isValidProviderId(item.routing.provider) && item.routing.keyId)
+            isValidProviderId(item.provider) &&
+            typeof item.keyId === 'string'
           );
         });
+      }
+    );
+
+    keyManager.registerSnapshotLabelsStore(
+      () => Object.fromEntries(this.snapshotLabels.entries()),
+      (loaded) => {
+        this.snapshotLabels.clear();
+        if (!loaded || typeof loaded !== 'object') return;
+        for (const [id, label] of Object.entries(loaded)) {
+          if (typeof label === 'string' && label.trim()) {
+            this.snapshotLabels.set(id, label.trim());
+          }
+        }
+      }
+    );
+
+    keyManager.registerSandboxSecretsStore(
+      () => {
+        const out: Record<string, SandboxSecret[]> = {};
+        for (const [sbName, list] of this.runtimeSecrets.entries()) {
+          if (list.length > 0) {
+            out[sbName] = list;
+          }
+        }
+        return out;
+      },
+      (loaded) => {
+        this.runtimeSecrets.clear();
+        if (!loaded || typeof loaded !== 'object') return;
+        for (const [sbName, rawList] of Object.entries(loaded)) {
+          if (!Array.isArray(rawList)) continue;
+          const valid = rawList
+            .filter((item): item is SandboxSecret => {
+              if (!item || typeof item !== 'object') return false;
+              const s = item as Partial<SandboxSecret>;
+              return typeof s.key === 'string' && s.key.trim().length > 0 && typeof s.value === 'string';
+            })
+            .map((s) => ({
+              key: s.key.trim(),
+              value: s.value,
+              allowHosts: Array.isArray(s.allowHosts) ? s.allowHosts.map(String).filter(Boolean) : [],
+            }));
+          if (valid.length > 0) {
+            this.runtimeSecrets.set(sbName, valid);
+          }
+        }
       }
     );
   }
@@ -203,6 +312,7 @@ class SandboxManager {
   ): SandboxRecord {
     return {
       ...binding,
+      allowedHosts: Array.isArray(binding.allowedHosts) ? binding.allowedHosts : [],
       status,
       statusMessage,
       capabilities: getProviderCapabilities(binding.routing.provider),
@@ -273,6 +383,8 @@ class SandboxManager {
     image?: string;
     cpus?: number;
     memoryMib?: number;
+    defaultCommand?: string;
+    allowedHosts?: string[];
     env?: Record<string, string>;
     secrets?: SandboxSecret[];
     volumes?: string[];
@@ -288,6 +400,10 @@ class SandboxManager {
     const cpus = Math.min(8, Math.max(1, Number(input.cpus ?? 2)));
     const memoryMib = Math.min(4096, Math.max(128, Number(input.memoryMib ?? 512)));
     const image = (input.image || 'node:22').trim();
+    const defaultCommand =
+      typeof input.defaultCommand === 'string' && input.defaultCommand.trim()
+        ? input.defaultCommand.trim()
+        : undefined;
     const volumeNames = (input.volumes || []).map((v) => assertValidName(v, 'volume'));
     const env = input.env ?? {};
     const secrets: SandboxSecret[] = Array.isArray(input.secrets)
@@ -299,6 +415,10 @@ class SandboxManager {
             allowHosts: Array.isArray(s.allowHosts) ? s.allowHosts.map(String).filter(Boolean) : [],
           }))
       : [];
+    const directHosts = Array.isArray(input.allowedHosts)
+      ? input.allowedHosts.map((h) => String(h).trim().toLowerCase()).filter(Boolean)
+      : [];
+    const allowedHosts = Array.from(new Set([...extractAllowedHosts(secrets), ...directHosts]));
 
     const candidates = await keyManager.getDecryptedCandidates({
       keyId: input.routingKeyId,
@@ -323,6 +443,7 @@ class SandboxManager {
           memoryMib,
           env,
           volumes: schema.capabilities.volumes ? volumeNames : [],
+          allowedHosts: schema.capabilities.networkPolicy ? allowedHosts : undefined,
         });
 
         keyManager.markKeyHealthy(candidate.keyId);
@@ -346,9 +467,11 @@ class SandboxManager {
           name,
           remoteId: created.remoteId,
           image: created.image,
-          cpus,
-          memoryMib,
+          cpus: created.cpus,
+          memoryMib: created.memoryMib,
           workdir: created.workdir,
+          defaultCommand,
+          allowedHosts: schema.capabilities.networkPolicy ? allowedHosts : [],
           env,
           volumes: schema.capabilities.volumes ? volumeNames : [],
           routing: {
@@ -406,6 +529,7 @@ class SandboxManager {
     input: {
       cpus?: number;
       memoryMib?: number;
+      allowedHosts?: string[];
       env?: Record<string, string>;
       secrets?: SandboxSecret[];
     }
@@ -426,6 +550,9 @@ class SandboxManager {
         cpus: nextCpus,
       });
       binding.cpus = nextCpus;
+      if (binding.routing.provider === 'vercel-sandbox') {
+        binding.memoryMib = nextCpus * 2048;
+      }
     }
 
     if (input.memoryMib !== undefined && input.memoryMib !== binding.memoryMib) {
@@ -442,6 +569,8 @@ class SandboxManager {
       }
       binding.env = nextEnv;
     }
+
+    let nextAllowedHosts: string[] | undefined;
 
     if (input.secrets !== undefined) {
       const existing = this.runtimeSecrets.get(binding.name) ?? [];
@@ -461,6 +590,31 @@ class SandboxManager {
         });
       }
       this.runtimeSecrets.set(binding.name, nextSecrets);
+      if (caps.networkPolicy) {
+        nextAllowedHosts = extractAllowedHosts(nextSecrets);
+      }
+    }
+
+    if (input.allowedHosts !== undefined) {
+      if (!caps.networkPolicy) {
+        throw new Error(
+          `${binding.routing.providerName} does not support outbound domain allowHosts network policies.`
+        );
+      }
+      const cleaned = input.allowedHosts.map((h) => String(h).trim().toLowerCase()).filter(Boolean);
+      nextAllowedHosts = Array.from(new Set(cleaned));
+    }
+
+    if (nextAllowedHosts !== undefined && caps.networkPolicy) {
+      const prevKey = [...(binding.allowedHosts ?? [])].sort().join(',');
+      const nextKey = [...nextAllowedHosts].sort().join(',');
+      if (prevKey !== nextKey) {
+        const candidate = await keyManager.getDecryptedKeyById(binding.routing.keyId);
+        await updateConfigRemote(candidate.provider, candidate.credentials, binding.remoteId, {
+          allowedHosts: nextAllowedHosts,
+        });
+        binding.allowedHosts = nextAllowedHosts;
+      }
     }
 
     binding.updatedAt = new Date().toISOString();
@@ -514,9 +668,11 @@ class SandboxManager {
       name: target,
       remoteId: forked.remoteId,
       image: source.image,
-      cpus: source.cpus,
-      memoryMib: source.memoryMib,
+      cpus: forked.cpus,
+      memoryMib: forked.memoryMib,
       workdir: forked.workdir,
+      defaultCommand: source.defaultCommand,
+      allowedHosts: [...(source.allowedHosts ?? [])],
       env: { ...source.env },
       volumes: [],
       parentSandbox: source.name,
@@ -687,7 +843,12 @@ class SandboxManager {
           binding.image
         );
         for (const s of snaps) {
-          all.push({ ...s, sandboxName: binding.name });
+          const savedLabel = this.snapshotLabels.get(s.id);
+          all.push({
+            ...s,
+            label: savedLabel || s.label,
+            sandboxName: binding.name,
+          });
         }
       } catch {
         // Skip unreachable sandbox during aggregate snapshot listing
@@ -700,15 +861,21 @@ class SandboxManager {
     await this.ensureReady();
     const binding = this.findBinding(sandboxName);
     const candidate = await keyManager.getDecryptedKeyById(binding.routing.keyId);
+    const trimmedLabel = label?.trim();
     const snap = await createSnapshotRemote(
       candidate.provider,
       candidate.credentials,
       binding.remoteId,
       binding.image,
-      label
+      trimmedLabel
     );
+    const finalLabel = trimmedLabel || snap.label;
+    if (trimmedLabel) {
+      this.snapshotLabels.set(snap.id, finalLabel);
+      await this.persistBindingsSafely();
+    }
     binding.updatedAt = new Date().toISOString();
-    return { ...snap, sandboxName: binding.name };
+    return { ...snap, label: finalLabel, sandboxName: binding.name };
   }
 
   async restoreSnapshot(sandboxName: string, snapshotId: string): Promise<SandboxRecord> {
@@ -747,6 +914,9 @@ class SandboxManager {
         binding.remoteId,
         snapshotId
       );
+      if (this.snapshotLabels.delete(snapshotId)) {
+        await this.persistBindingsSafely();
+      }
       return;
     }
 
@@ -767,6 +937,9 @@ class SandboxManager {
             binding.remoteId,
             snapshotId
           );
+          if (this.snapshotLabels.delete(snapshotId)) {
+            await this.persistBindingsSafely();
+          }
           return;
         }
       } catch {
@@ -778,17 +951,16 @@ class SandboxManager {
 
   async listVolumes(): Promise<VolumeRecord[]> {
     await this.ensureReady();
-    return this.runtimeVolumes;
+    return this.volumes;
   }
 
   async createVolume(
     name: string,
-    sizeLimitMib = 512,
     routingKeyId?: string
   ): Promise<VolumeRecord> {
     await this.ensureReady();
     const valid = assertValidName(name, 'volume');
-    if (this.runtimeVolumes.some((v) => v.name === valid)) {
+    if (this.volumes.some((v) => v.name === valid)) {
       throw new Error(`Volume "${valid}" already exists.`);
     }
 
@@ -806,8 +978,7 @@ class SandboxManager {
     const created = await createVolumeRemote(
       candidate.provider,
       candidate.credentials,
-      valid,
-      Math.min(8192, Math.max(64, Number(sizeLimitMib)))
+      valid
     );
 
     const record: VolumeRecord = {
@@ -816,14 +987,15 @@ class SandboxManager {
       keyId: candidate.keyId,
       keyLabel: candidate.keyLabel,
     };
-    this.runtimeVolumes.unshift(record);
+    this.volumes.unshift(record);
+    await this.persistBindingsSafely();
     return record;
   }
 
   async deleteVolume(name: string): Promise<void> {
     await this.ensureReady();
     const valid = assertValidName(name, 'volume');
-    const existing = this.runtimeVolumes.find((v) => v.name === valid);
+    const existing = this.volumes.find((v) => v.name === valid);
 
     const candidates = existing
       ? [await keyManager.getDecryptedKeyById(existing.keyId)]
@@ -835,7 +1007,113 @@ class SandboxManager {
     }
 
     await deleteVolumeRemote(candidate.provider, candidate.credentials, valid);
-    this.runtimeVolumes = this.runtimeVolumes.filter((v) => v.name !== valid);
+    this.volumes = this.volumes.filter((v) => v.name !== valid);
+    await this.persistBindingsSafely();
+  }
+
+  async reconcileResources(options?: { prune?: boolean }): Promise<ReconcileReport> {
+    await this.ensureReady();
+    const prune = Boolean(options?.prune);
+    const checkedAt = new Date().toISOString();
+    const sandboxResults: ReconcileSandboxEntry[] = [];
+    const volumeResults: ReconcileVolumeEntry[] = [];
+    const prunedSandboxes: string[] = [];
+    const prunedVolumes: string[] = [];
+
+    for (const binding of [...this.bindings]) {
+      let state: RemotePresenceState = 'unreachable';
+      let message: string | undefined;
+      try {
+        const candidate = await keyManager.getDecryptedKeyById(binding.routing.keyId);
+        const check = await checkRemoteSandboxExists(
+          candidate.provider,
+          candidate.credentials,
+          binding.remoteId,
+          binding.workdir
+        );
+        state = check.state;
+        message = check.message;
+        if (check.state === 'active' || check.state === 'stopped') {
+          binding.workdir = check.workdir;
+          this.statusCache.set(binding.name, {
+            status: check.state === 'active' ? 'running' : 'stopped',
+            workdir: check.workdir,
+            at: Date.now(),
+          });
+        } else if (check.state === 'missing') {
+          this.statusCache.set(binding.name, {
+            status: 'error',
+            workdir: binding.workdir,
+            statusMessage: message || 'Remote sandbox no longer exists.',
+            at: Date.now(),
+          });
+        }
+      } catch (err) {
+        state = 'unreachable';
+        message = err instanceof Error ? err.message : String(err);
+      }
+
+      let wasPruned = false;
+      if (prune && state === 'missing') {
+        this.bindings = this.bindings.filter((b) => b.name !== binding.name);
+        this.runtimeSecrets.delete(binding.name);
+        this.runtimeExecHistory.delete(binding.name);
+        this.runtimeExecCounts.delete(binding.name);
+        this.statusCache.delete(binding.name);
+        prunedSandboxes.push(binding.name);
+        wasPruned = true;
+      }
+
+      sandboxResults.push({
+        name: binding.name,
+        remoteId: binding.remoteId,
+        provider: binding.routing.provider,
+        state,
+        pruned: wasPruned,
+        message,
+      });
+    }
+
+    for (const vol of [...this.volumes]) {
+      let state: 'exists' | 'missing' | 'unreachable' = 'unreachable';
+      let message: string | undefined;
+      try {
+        const candidate = await keyManager.getDecryptedKeyById(vol.keyId);
+        const check = await checkModalVolumeExists(candidate.credentials, vol.name);
+        state = check.state;
+        message = check.message;
+      } catch (err) {
+        state = 'unreachable';
+        message = err instanceof Error ? err.message : String(err);
+      }
+
+      let wasPruned = false;
+      if (prune && state === 'missing') {
+        this.volumes = this.volumes.filter((v) => v.name !== vol.name);
+        prunedVolumes.push(vol.name);
+        wasPruned = true;
+      }
+
+      volumeResults.push({
+        name: vol.name,
+        provider: vol.provider,
+        state,
+        pruned: wasPruned,
+        message,
+      });
+    }
+
+    if (prunedSandboxes.length > 0 || prunedVolumes.length > 0) {
+      await this.persistBindingsSafely();
+    }
+
+    return {
+      checkedAt,
+      sandboxes: sandboxResults,
+      volumes: volumeResults,
+      prunedSandboxes,
+      prunedVolumes,
+    };
   }
 }
 

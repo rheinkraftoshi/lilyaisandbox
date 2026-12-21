@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 
 export const VAULT_FILE_PATH = 'keys-vault.enc.json';
-const VAULT_VERSION = 2;
+const VAULT_VERSION = 4;
 const SAFE_REPO_RE = /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/;
 const SAFE_BRANCH_RE = /^[a-zA-Z0-9._/-]{1,64}$/;
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -15,9 +15,13 @@ export interface EncryptedVaultEnvelope {
   updatedAt: string;
 }
 
-export interface VaultDocument<K = unknown, B = unknown> {
+export interface VaultDocument<K = unknown, B = unknown, V = unknown, S = unknown, T = unknown> {
   keys: K[];
   bindings: B[];
+  volumes: V[];
+  snapshotLabels: Record<string, string>;
+  sandboxSecrets: Record<string, S[]>;
+  mcpTokens: T[];
 }
 
 export interface VaultConfigStatus {
@@ -271,8 +275,14 @@ export async function assertDatasetRepoIsPrivate(repo: string, token: string): P
   }
 }
 
-export async function pullEncryptedVaultDocument<K, B>(): Promise<{
-  document: VaultDocument<K, B>;
+export async function pullEncryptedVaultDocument<
+  K,
+  B,
+  V = unknown,
+  S = unknown,
+  T = unknown,
+>(): Promise<{
+  document: VaultDocument<K, B, V, S, T>;
   updatedAt: string | null;
   exists: boolean;
 }> {
@@ -290,7 +300,18 @@ export async function pullEncryptedVaultDocument<K, B>(): Promise<{
   });
 
   if (res.status === 404) {
-    return { document: { keys: [], bindings: [] }, updatedAt: null, exists: false };
+    return {
+      document: {
+        keys: [],
+        bindings: [],
+        volumes: [],
+        snapshotLabels: {},
+        sandboxSecrets: {},
+        mcpTokens: [],
+      },
+      updatedAt: null,
+      exists: false,
+    };
   }
   if (!res.ok) {
     throw new Error(`Failed to read vault from Hugging Face (${res.status}).`);
@@ -303,18 +324,52 @@ export async function pullEncryptedVaultDocument<K, B>(): Promise<{
   // Backward-compatible with v1 array payload (keys only)
   if (Array.isArray(parsed)) {
     return {
-      document: { keys: parsed as K[], bindings: [] },
+      document: {
+        keys: parsed as K[],
+        bindings: [],
+        volumes: [],
+        snapshotLabels: {},
+        sandboxSecrets: {},
+        mcpTokens: [],
+      },
       updatedAt: envelope.updatedAt || null,
       exists: true,
     };
   }
 
   if (parsed && typeof parsed === 'object') {
-    const obj = parsed as { keys?: unknown; bindings?: unknown };
+    const obj = parsed as {
+      keys?: unknown;
+      bindings?: unknown;
+      volumes?: unknown;
+      snapshotLabels?: unknown;
+      sandboxSecrets?: unknown;
+      mcpTokens?: unknown;
+    };
+    const snapshotLabels: Record<string, string> = {};
+    if (obj.snapshotLabels && typeof obj.snapshotLabels === 'object' && !Array.isArray(obj.snapshotLabels)) {
+      for (const [k, v] of Object.entries(obj.snapshotLabels as Record<string, unknown>)) {
+        if (typeof v === 'string' && v.trim()) {
+          snapshotLabels[k] = v.trim();
+        }
+      }
+    }
+    const sandboxSecrets: Record<string, S[]> = {};
+    if (obj.sandboxSecrets && typeof obj.sandboxSecrets === 'object' && !Array.isArray(obj.sandboxSecrets)) {
+      for (const [k, v] of Object.entries(obj.sandboxSecrets as Record<string, unknown>)) {
+        if (Array.isArray(v)) {
+          sandboxSecrets[k] = v as S[];
+        }
+      }
+    }
     return {
       document: {
         keys: Array.isArray(obj.keys) ? (obj.keys as K[]) : [],
         bindings: Array.isArray(obj.bindings) ? (obj.bindings as B[]) : [],
+        volumes: Array.isArray(obj.volumes) ? (obj.volumes as V[]) : [],
+        snapshotLabels,
+        sandboxSecrets,
+        mcpTokens: Array.isArray(obj.mcpTokens) ? (obj.mcpTokens as T[]) : [],
       },
       updatedAt: envelope.updatedAt || null,
       exists: true,
@@ -324,8 +379,14 @@ export async function pullEncryptedVaultDocument<K, B>(): Promise<{
   throw new Error('Decrypted vault payload is corrupted.');
 }
 
-export async function pushEncryptedVaultDocument<K, B>(
-  document: VaultDocument<K, B>
+export async function pushEncryptedVaultDocument<
+  K,
+  B,
+  V = unknown,
+  S = unknown,
+  T = unknown,
+>(
+  document: VaultDocument<K, B, V, S, T>
 ): Promise<{ updatedAt: string }> {
   const cfg = getVaultConfig();
   if (!cfg.status.configured) {
@@ -342,7 +403,7 @@ export async function pushEncryptedVaultDocument<K, B>(
       JSON.stringify({
         key: 'header',
         value: {
-          summary: `Update encrypted vault (${document.keys.length} ${document.keys.length === 1 ? 'key' : 'keys'}, ${document.bindings.length} ${document.bindings.length === 1 ? 'binding' : 'bindings'})`,
+          summary: `Update encrypted vault (${document.keys.length} ${document.keys.length === 1 ? 'key' : 'keys'}, ${document.bindings.length} ${document.bindings.length === 1 ? 'binding' : 'bindings'}, ${document.volumes.length} ${document.volumes.length === 1 ? 'volume' : 'volumes'})`,
         },
       }),
       JSON.stringify({

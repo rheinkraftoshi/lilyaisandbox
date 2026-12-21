@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { NextFunction, Request, Response } from 'express';
+import { mcpTokenManager } from './mcpTokens.ts';
 
 const AUTH_DIR = '/tmp/microsandbox-runtime';
 const AUTH_FILE = path.join(AUTH_DIR, 'auth.json');
@@ -240,4 +241,28 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     return;
   }
   next();
+}
+
+export async function requireMcpAuth(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  const token = authManager.extractBearerToken(req);
+  if (authManager.isTokenValid(token)) {
+    next();
+    return;
+  }
+  try {
+    const validMcp = await mcpTokenManager.verifyBearerToken(token);
+    if (validMcp) {
+      next();
+      return;
+    }
+  } catch {
+    // Fall through to 401
+  }
+  res.status(401).json({
+    error: 'Authentication required. Provide a valid MCP API token or session Bearer token.',
+  });
 }

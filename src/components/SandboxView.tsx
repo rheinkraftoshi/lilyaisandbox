@@ -7,6 +7,7 @@ import {
   MoreHorizontal,
   Play,
   Plus,
+  RefreshCw,
   Search,
   ShieldCheck,
   Square,
@@ -79,6 +80,7 @@ export function SandboxView({
   const [forkName, setForkName] = useState('');
   const [forking, setForking] = useState(false);
   const [snapshotting, setSnapshotting] = useState(false);
+  const [reconciling, setReconciling] = useState(false);
 
   useEffect(() => {
     setForkOpen(false);
@@ -140,6 +142,51 @@ export function SandboxView({
     }
   };
 
+  const handleReconcile = async () => {
+    setReconciling(true);
+    try {
+      const report = await api.reconcileResources(false);
+      await onRefresh();
+      const missingSandboxes = report.sandboxes.filter((s) => s.state === 'missing').map((s) => s.name);
+      const missingVolumes = report.volumes.filter((v) => v.state === 'missing').map((v) => v.name);
+      const unreachableCount =
+        report.sandboxes.filter((s) => s.state === 'unreachable').length +
+        report.volumes.filter((v) => v.state === 'unreachable').length;
+
+      if (missingSandboxes.length === 0 && missingVolumes.length === 0) {
+        onNotify(
+          unreachableCount > 0 ? 'info' : 'success',
+          unreachableCount > 0 ? 'Reconciled with warnings' : 'All remote resources verified',
+          unreachableCount > 0
+            ? `${unreachableCount} unreachable ${unreachableCount === 1 ? 'resource was' : 'resources were'} kept untouched.`
+            : `Checked ${report.sandboxes.length} ${report.sandboxes.length === 1 ? 'sandbox' : 'sandboxes'} and ${report.volumes.length} ${report.volumes.length === 1 ? 'volume' : 'volumes'}.`
+        );
+        return;
+      }
+
+      const parts: string[] = [];
+      if (missingSandboxes.length > 0) parts.push(`sandboxes: ${missingSandboxes.join(', ')}`);
+      if (missingVolumes.length > 0) parts.push(`volumes: ${missingVolumes.join(', ')}`);
+
+      onConfirm({
+        title: 'Prune stale bindings?',
+        description: `Confirmed deleted on provider — ${parts.join(' | ')}.${unreachableCount > 0 ? ` ${unreachableCount} unreachable item(s) will be kept.` : ''}`,
+        confirmLabel: 'Prune Stale',
+        destructive: true,
+        onConfirm: async () => {
+          const pruned = await api.reconcileResources(true);
+          await onRefresh();
+          const total = pruned.prunedSandboxes.length + pruned.prunedVolumes.length;
+          onNotify('info', `Pruned ${total} stale ${total === 1 ? 'binding' : 'bindings'}`);
+        },
+      });
+    } catch (err) {
+      onNotify('error', 'Reconcile failed', err instanceof Error ? err.message : String(err));
+    } finally {
+      setReconciling(false);
+    }
+  };
+
   const requestDestroy = () => {
     if (!selectedSandbox) return;
     setActionsMenuOpen(false);
@@ -189,18 +236,30 @@ export function SandboxView({
     <div className="mx-auto flex w-full max-w-6xl flex-1">
       {/* Desktop Fleet Rail — open hairline divider, zero floating card box */}
       <aside className="hidden w-72 shrink-0 flex-col border-r border-white/[0.08] py-6 pr-5 pl-6 lg:flex">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-semibold text-[#a1a1aa]">
             Sandboxes ({sandboxes.length})
           </h2>
-          <button
-            type="button"
-            onClick={() => onOpenNewSandbox()}
-            className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-[#f4f4f5] transition-colors hover:bg-[#181b23]"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            New
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              disabled={reconciling}
+              onClick={() => void handleReconcile()}
+              aria-label="Reconcile remote state"
+              title="Reconcile remote state"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[#71717a] transition-colors hover:bg-[#181b23] hover:text-[#f4f4f5] disabled:opacity-40"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${reconciling ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenNewSandbox()}
+              className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-[#f4f4f5] transition-colors hover:bg-[#181b23]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              New
+            </button>
+          </div>
         </div>
 
         {sandboxes.length > 2 && (
@@ -306,10 +365,18 @@ export function SandboxView({
                   <span>{sb.name}</span>
                   <span
                     className={
-                      sb.status === 'running' ? 'text-emerald-400' : 'text-amber-400'
+                      sb.status === 'running'
+                        ? 'text-emerald-400'
+                        : sb.status === 'error'
+                          ? 'text-red-400'
+                          : 'text-amber-400'
                     }
                   >
-                    {sb.status === 'running' ? 'Run' : 'Stop'}
+                    {sb.status === 'running'
+                      ? 'Run'
+                      : sb.status === 'error'
+                        ? 'Err'
+                        : 'Stop'}
                   </span>
                 </button>
               );
@@ -587,6 +654,16 @@ export function SandboxView({
                         </span>
                       </dd>
                     </div>
+                    {selectedSandbox.capabilities.networkPolicy && (
+                      <div className="flex items-center justify-between gap-4 py-3">
+                        <dt className="text-[#71717a]">Outbound hosts</dt>
+                        <dd className="truncate font-mono text-[#f4f4f5]">
+                          {selectedSandbox.allowedHosts.length > 0
+                            ? selectedSandbox.allowedHosts.join(', ')
+                            : '* (allow all)'}
+                        </dd>
+                      </div>
+                    )}
                     {selectedSandbox.parentSandbox && (
                       <div className="flex items-center justify-between gap-4 py-3">
                         <dt className="text-[#71717a]">Forked from</dt>
@@ -704,6 +781,30 @@ export function SandboxView({
                           forkOpen ? 'rotate-90' : ''
                         }`}
                       />
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={reconciling}
+                      onClick={() => void handleReconcile()}
+                      className="flex min-h-[52px] w-full items-center justify-between gap-3 py-3 text-left transition-colors hover:bg-white/[0.02] disabled:opacity-40"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <RefreshCw
+                          className={`h-4 w-4 shrink-0 text-[#a1a1aa] ${
+                            reconciling ? 'animate-spin' : ''
+                          }`}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-[#f4f4f5]">
+                            {reconciling ? 'Reconciling remote state...' : 'Reconcile remote state'}
+                          </div>
+                          <div className="text-xs text-[#71717a]">
+                            Detect externally deleted sandboxes and Modal volumes
+                          </div>
+                        </div>
+                      </div>
+                      <ChevronRight className="h-4 w-4 shrink-0 text-[#52525b]" />
                     </button>
                   </div>
 

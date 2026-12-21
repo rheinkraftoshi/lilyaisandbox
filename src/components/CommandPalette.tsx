@@ -102,8 +102,8 @@ export function CommandPalette({
     ];
 
     if (activeSandbox) {
-      list.push(
-        {
+      if (activeSandbox.capabilities.startStop) {
+        list.push({
           id: 'act-toggle-status',
           group: 'Active Sandbox',
           label:
@@ -113,15 +113,19 @@ export function CommandPalette({
           hint: activeSandbox.status,
           icon: 'action',
           run: onToggleStatus,
-        },
-        {
+        });
+      }
+      if (activeSandbox.capabilities.snapshots) {
+        list.push({
           id: 'act-snapshot',
           group: 'Active Sandbox',
           label: `Capture snapshot of ${activeSandbox.name}`,
           hint: 'Snapshot',
           icon: 'action',
           run: onQuickSnapshot,
-        },
+        });
+      }
+      list.push(
         {
           id: 'sb-tab-config',
           group: 'Sandbox',

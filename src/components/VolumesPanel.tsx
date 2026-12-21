@@ -25,7 +25,6 @@ export function VolumesPanel({
   onConfirm,
 }: VolumesPanelProps) {
   const [newName, setNewName] = useState('');
-  const [sizeLimitMib, setSizeLimitMib] = useState(512);
   const [filter, setFilter] = useState('');
   const [creating, setCreating] = useState(false);
   const hasModalKey = keys.some((k) => k.enabled && k.provider === 'modal');
@@ -41,7 +40,7 @@ export function VolumesPanel({
     if (!newName.trim()) return;
     setCreating(true);
     try {
-      const res = await api.createVolume(newName.trim(), sizeLimitMib);
+      const res = await api.createVolume(newName.trim());
       setNewName('');
       await onRefresh();
       onNotify('success', 'Volume created', res.volume.name);
@@ -53,9 +52,13 @@ export function VolumesPanel({
   };
 
   const requestDelete = (vol: VolumeRecord) => {
+    const stats =
+      vol.fileCount !== undefined && vol.sizeBytes !== undefined
+        ? ` (${vol.fileCount} files, ${formatBytes(vol.sizeBytes)})`
+        : '';
     onConfirm({
       title: `Delete volume "${vol.name}"?`,
-      description: `All ${vol.fileCount} stored files (${formatBytes(vol.sizeBytes)}) inside this volume will be deleted.`,
+      description: `The remote Modal volume "${vol.name}"${stats} and all data stored in it will be permanently deleted.`,
       confirmLabel: 'Delete Volume',
       destructive: true,
       onConfirm: async () => {
@@ -98,25 +101,13 @@ export function VolumesPanel({
           placeholder="Volume name (e.g. agent-datasets)"
           className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#12141a] px-3.5 font-mono text-xs text-[#f4f4f5] placeholder-[#71717a] focus:border-[#f4f4f5] focus:outline-none sm:h-9 sm:flex-1"
         />
-        <div className="flex items-center gap-2.5">
-          <input
-            type="number"
-            min={64}
-            max={8192}
-            step={64}
-            value={sizeLimitMib}
-            onChange={(e) => setSizeLimitMib(Number(e.target.value))}
-            aria-label="Volume size limit in MiB"
-            className="h-10 w-28 rounded-lg border border-white/[0.1] bg-[#12141a] px-3 font-mono text-xs text-[#f4f4f5] focus:border-[#f4f4f5] focus:outline-none sm:h-9"
-          />
-          <button
-            type="submit"
-            disabled={creating || !hasModalKey}
-            className="h-10 flex-1 rounded-lg bg-[#f4f4f5] px-4 text-xs font-semibold text-[#0a0b0e] transition-colors hover:bg-white whitespace-nowrap shrink-0 disabled:opacity-50 sm:h-9 sm:flex-initial"
-          >
-            {creating ? 'Creating...' : 'Create Volume'}
-          </button>
-        </div>
+        <button
+          type="submit"
+          disabled={creating || !hasModalKey}
+          className="h-10 rounded-lg bg-[#f4f4f5] px-4 text-xs font-semibold text-[#0a0b0e] transition-colors hover:bg-white whitespace-nowrap shrink-0 disabled:opacity-50 sm:h-9"
+        >
+          {creating ? 'Creating...' : 'Create Volume'}
+        </button>
       </form>
       {!hasModalKey && (
         <p className="text-xs text-amber-300/90">
@@ -129,7 +120,7 @@ export function VolumesPanel({
           <HardDrive className="mx-auto h-6 w-6 text-[#52525b]" />
           <div className="mt-3 text-sm font-medium text-[#f4f4f5]">No matching volumes</div>
           <p className="mt-1 text-xs text-[#71717a]">
-            Create a volume above to share persistent files across sandboxes.
+            Create a volume above to share persistent files across Modal sandboxes.
           </p>
         </div>
       ) : (
@@ -144,11 +135,21 @@ export function VolumesPanel({
                   {vol.name}
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-xs text-[#71717a] tabular-nums">
-                  <span>{vol.fileCount} files</span>
+                  <span>{vol.keyLabel}</span>
+                  {vol.fileCount !== undefined && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>{vol.fileCount} files</span>
+                    </>
+                  )}
+                  {vol.sizeBytes !== undefined && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>{formatBytes(vol.sizeBytes)}</span>
+                    </>
+                  )}
                   <span aria-hidden="true">·</span>
-                  <span>{formatBytes(vol.sizeBytes)}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{vol.sizeLimitMib} MiB limit</span>
+                  <span>{new Date(vol.createdAt).toLocaleString()}</span>
                 </div>
               </div>
               <button

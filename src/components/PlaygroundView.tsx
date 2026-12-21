@@ -12,12 +12,7 @@ interface PlaygroundViewProps {
   onConfirm: (state: ConfirmState) => void;
 }
 
-const QUICK_COMMANDS = [
-  'node hello.mjs',
-  'ls -la',
-  'env | sort',
-  'uname -a',
-];
+const BASE_QUICK_COMMANDS = ['ls -la', 'env | sort', 'uname -a'];
 
 export function PlaygroundView({
   sandbox,
@@ -26,21 +21,31 @@ export function PlaygroundView({
   onNotify,
   onConfirm,
 }: PlaygroundViewProps) {
-  const [commandInput, setCommandInput] = useState('node hello.mjs');
+  const defaultCommand = sandbox.defaultCommand || 'ls -la';
+  const quickCommands = Array.from(
+    new Set([defaultCommand, ...BASE_QUICK_COMMANDS])
+  );
+  const [commandInput, setCommandInput] = useState(
+    sandbox.execHistory[0]?.command || defaultCommand
+  );
   const [executing, setExecuting] = useState(false);
   const [historyIdx, setHistoryIdx] = useState(-1);
   const [mobilePane, setMobilePane] = useState<'terminal' | 'files'>('terminal');
 
   useEffect(() => {
     setHistoryIdx(-1);
-    setCommandInput(sandbox.execHistory[0]?.command || 'node hello.mjs');
-  }, [sandbox.name]);
+    setCommandInput(sandbox.execHistory[0]?.command || sandbox.defaultCommand || 'ls -la');
+  }, [sandbox.name, sandbox.defaultCommand]);
 
   const runCommand = async (override?: string) => {
     const cmd = (override ?? commandInput).trim();
     if (!cmd) return;
     if (sandbox.status !== 'running') {
-      onNotify('error', 'Sandbox is stopped', 'Start the sandbox before running commands.');
+      onNotify(
+        'error',
+        sandbox.status === 'error' ? 'Sandbox is in error state' : 'Sandbox is stopped',
+        sandbox.statusMessage || 'Ensure the sandbox is running before executing commands.'
+      );
       return;
     }
     setExecuting(true);
@@ -100,10 +105,16 @@ export function PlaygroundView({
                 className={
                   sandbox.status === 'running'
                     ? 'font-medium text-emerald-400'
-                    : 'font-medium text-amber-400'
+                    : sandbox.status === 'error'
+                      ? 'font-medium text-red-400'
+                      : 'font-medium text-amber-400'
                 }
               >
-                {sandbox.status === 'running' ? 'Running' : 'Stopped'}
+                {sandbox.status === 'running'
+                  ? 'Running'
+                  : sandbox.status === 'error'
+                    ? 'Error'
+                    : 'Stopped'}
               </span>
             </div>
             <h1 className="mt-1 truncate font-mono text-2xl font-bold tracking-tight text-[#f4f4f5] sm:text-3xl">
@@ -120,25 +131,30 @@ export function PlaygroundView({
               </span>
               {sandbox.execCount} {sandbox.execCount === 1 ? 'run' : 'runs'}
             </p>
+            {sandbox.statusMessage && (
+              <p className="mt-1.5 text-xs text-red-400">{sandbox.statusMessage}</p>
+            )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => void onToggleStatus()}
-            className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-white/[0.12] bg-transparent px-4 text-xs font-medium text-[#f4f4f5] transition-colors hover:bg-[#181b23] whitespace-nowrap sm:h-9"
-          >
-            {sandbox.status === 'running' ? (
-              <>
-                <Square className="h-3.5 w-3.5 text-amber-400" />
-                Stop Sandbox
-              </>
-            ) : (
-              <>
-                <Play className="h-3.5 w-3.5 text-emerald-400" />
-                Start Sandbox
-              </>
-            )}
-          </button>
+          {sandbox.capabilities.startStop && (
+            <button
+              type="button"
+              onClick={() => void onToggleStatus()}
+              className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-white/[0.12] bg-transparent px-4 text-xs font-medium text-[#f4f4f5] transition-colors hover:bg-[#181b23] whitespace-nowrap sm:h-9"
+            >
+              {sandbox.status === 'running' ? (
+                <>
+                  <Square className="h-3.5 w-3.5 text-amber-400" />
+                  Stop Sandbox
+                </>
+              ) : (
+                <>
+                  <Play className="h-3.5 w-3.5 text-emerald-400" />
+                  Start Sandbox
+                </>
+              )}
+            </button>
+          )}
         </div>
 
         {/* Mobile Underline Tab Bar (< lg) */}
@@ -211,7 +227,9 @@ export function PlaygroundView({
                 placeholder={
                   sandbox.status === 'running'
                     ? 'Enter shell command...'
-                    : 'Start sandbox to run commands'
+                    : sandbox.status === 'error'
+                      ? 'Sandbox is in error state'
+                      : 'Start sandbox to run commands'
                 }
                 className="h-full w-full min-w-0 bg-transparent font-mono text-sm text-[#f4f4f5] placeholder-[#71717a] focus:outline-none"
               />
@@ -229,7 +247,7 @@ export function PlaygroundView({
           {/* Quiet Quick Commands Row */}
           <div className="mt-3 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-white/[0.08] pb-4">
             <span className="text-xs text-[#71717a]">Quick run</span>
-            {QUICK_COMMANDS.map((cmd) => (
+            {quickCommands.map((cmd) => (
               <button
                 key={cmd}
                 type="button"
