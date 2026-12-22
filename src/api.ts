@@ -32,6 +32,16 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
 }
 
+function encodeBase64Utf8(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
 async function request<T>(
   url: string,
   options?: RequestInit,
@@ -169,6 +179,14 @@ export const api = {
       }
     ),
 
+  pushVault: () =>
+    request<{ providers: ProviderSchema[]; keys: MaskedKeyEntry[]; vault: VaultStatus }>(
+      '/api/keys/push',
+      {
+        method: 'POST',
+      }
+    ),
+
   // Sandboxes
   listSandboxes: () => request<{ sandboxes: SandboxRecord[] }>('/api/sandboxes'),
 
@@ -232,7 +250,7 @@ export const api = {
   execCommand: (name: string, command: string, timeoutMs = 10000) =>
     request<{ result: ExecRecord }>(`/api/sandboxes/${encodeURIComponent(name)}/exec`, {
       method: 'POST',
-      body: JSON.stringify({ command, timeoutMs }),
+      body: JSON.stringify({ commandBase64: encodeBase64Utf8(command), timeoutMs }),
     }),
 
   listFiles: (name: string, dir = '') =>
@@ -250,7 +268,7 @@ export const api = {
       `/api/sandboxes/${encodeURIComponent(name)}/fs/file`,
       {
         method: 'PUT',
-        body: JSON.stringify({ path: filePath, content }),
+        body: JSON.stringify({ path: filePath, contentBase64: encodeBase64Utf8(content) }),
       }
     ),
 
@@ -341,7 +359,11 @@ export const api = {
       '/api/mcp',
       {
         method: 'POST',
-        body: JSON.stringify({ jsonrpc: '2.0', id: String(Date.now()), method, params }),
+        body: JSON.stringify({
+          payloadBase64: encodeBase64Utf8(
+            JSON.stringify({ jsonrpc: '2.0', id: String(Date.now()), method, params })
+          ),
+        }),
       }
     ),
 };

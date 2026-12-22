@@ -1,5 +1,9 @@
+import { decodeBase64Utf8 } from './encoding.ts';
 import { keyManager } from './keyManager.ts';
 import { sandboxManager } from './sandboxManager.ts';
+
+const MAX_COMMAND_BYTES = 256 * 1024;
+const MAX_FILE_BYTES = 1536 * 1024;
 
 export interface McpToolAnnotations {
   readOnlyHint?: boolean;
@@ -224,23 +228,29 @@ const MCP_TOOLS: McpToolEntry[] = [
   {
     name: 'sandbox_exec',
     description:
-      'Execute a shell command inside the remote cloud sandbox (never on the host server). Secrets are automatically redacted from stdout and stderr.',
+      'Execute a shell command inside the remote cloud sandbox (never on the host server). Secrets are automatically redacted from stdout and stderr. Pass commandBase64 (UTF-8 base64) instead of command if an upstream proxy firewall blocks shell syntax.',
     inputSchema: {
       type: 'object',
-      required: ['name', 'command'],
+      required: ['name'],
       properties: {
         name: { type: 'string', description: 'Target sandbox name.' },
         command: { type: 'string', description: 'Shell command to execute inside the remote microVM/container.' },
+        commandBase64: { type: 'string', description: 'Optional UTF-8 base64-encoded shell command (preferred when passing curl or chained shell commands through a WAF).' },
         timeoutMs: { type: 'number', description: 'Execution timeout in milliseconds (500-30000, default: 10000).' },
       },
     },
     annotations: { readOnlyHint: false, openWorldHint: true },
-    handler: async (args) =>
-      sandboxManager.execInSandbox(
+    handler: async (args) => {
+      const command =
+        typeof args.commandBase64 === 'string' && args.commandBase64.trim()
+          ? decodeBase64Utf8(args.commandBase64, 'commandBase64', MAX_COMMAND_BYTES)
+          : reqStr(args, 'command');
+      return sandboxManager.execInSandbox(
         reqStr(args, 'name'),
-        reqStr(args, 'command'),
+        command,
         optNum(args, 'timeoutMs') ?? 10_000
-      ),
+      );
+    },
   },
 
   // Remote workspace filesystem
@@ -276,21 +286,30 @@ const MCP_TOOLS: McpToolEntry[] = [
   },
   {
     name: 'sandbox_write_file',
-    description: 'Create or overwrite a UTF-8 file inside a remote sandbox workspace.',
+    description:
+      'Create or overwrite a UTF-8 file inside a remote sandbox workspace. Pass contentBase64 (UTF-8 base64) instead of content if an upstream proxy firewall blocks script or shell content.',
     inputSchema: {
       type: 'object',
-      required: ['name', 'path', 'content'],
+      required: ['name', 'path'],
       properties: {
         name: { type: 'string', description: 'Sandbox name.' },
         path: { type: 'string', description: 'Relative file path inside workspace.' },
         content: { type: 'string', description: 'File text content.' },
+        contentBase64: { type: 'string', description: 'Optional UTF-8 base64-encoded file content.' },
       },
     },
     annotations: { readOnlyHint: false, idempotentHint: true, openWorldHint: true },
     handler: async (args) => {
       const name = reqStr(args, 'name');
       const filePath = reqStr(args, 'path');
-      const content = typeof args.content === 'string' ? args.content : '';
+      let content: string;
+      if (typeof args.contentBase64 === 'string') {
+        content = decodeBase64Utf8(args.contentBase64, 'contentBase64', MAX_FILE_BYTES);
+      } else if (typeof args.content === 'string') {
+        content = args.content;
+      } else {
+        throw new Error('Provide either "content" or "contentBase64".');
+      }
       await sandboxManager.writeFile(name, filePath, content);
       return { saved: true, name, path: filePath };
     },

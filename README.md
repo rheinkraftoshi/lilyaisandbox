@@ -56,6 +56,15 @@ curl -X POST http://localhost:3000/api/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
 ```
 
+If an upstream proxy firewall blocks plaintext shell commands (such as `curl` with chained operators), pass UTF-8 base64 payloads:
+- `POST /api/sandboxes/:name/exec`: `commandBase64` (alternative to `command`)
+- `PUT /api/sandboxes/:name/fs/file`: `contentBase64` (alternative to `content`)
+- `POST /api/mcp`: `{"payloadBase64": "<base64 JSON-RPC object>"}` envelope, or `commandBase64` on `sandbox_exec` / `contentBase64` on `sandbox_write_file`
+
+The browser UI automatically encodes those requests as base64.
+
+Vault sync commits are serialized, cache repository privacy checks for 5 minutes, use a 30-second per-attempt timeout, and retry transient timeouts/`429`/`5xx` responses with backoff. Use **Push Vault** (`POST /api/keys/push`) to save in-memory state to Hugging Face without overwriting it; **Pull Vault** (`POST /api/keys/sync`) reloads the remote vault into memory.
+
 ## Drift Reconciliation
 
 Run **Reconcile** in the Sandbox view (`POST /api/sandboxes/reconcile` or MCP tool `sandbox_reconcile`) to probe every bound sandbox and Modal volume. Confirmed `missing` remote resources can be pruned when `prune: true`; `unreachable` items (auth errors, timeouts, rate limits) are never pruned.

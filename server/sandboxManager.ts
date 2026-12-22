@@ -325,8 +325,9 @@ class SandboxManager {
   private async persistBindingsSafely(): Promise<void> {
     try {
       await keyManager.persistVaultIfConfigured();
-    } catch {
-      // Keep active remote binding usable even if HF vault sync fails transiently
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error('[vault] persistBindingsSafely failed:', msg);
     }
   }
 

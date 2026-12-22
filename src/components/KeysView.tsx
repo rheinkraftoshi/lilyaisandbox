@@ -11,6 +11,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  UploadCloud,
   X,
 } from 'lucide-react';
 import { api } from '../api';
@@ -91,6 +92,7 @@ export function KeysView({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [pushing, setPushing] = useState(false);
 
   const activeProvider = useMemo(
     () => providers.find((p) => p.id === selectedProviderId) ?? providers[0],
@@ -255,21 +257,54 @@ export function KeysView({
     });
   };
 
-  const handleSyncNow = async () => {
+  const runPullVault = async () => {
     setSyncing(true);
     try {
       const res = await api.syncVault();
       await onRefresh();
-      onNotify('success', 'Vault synced', res.vault.message);
+      onNotify('success', 'Vault pulled', res.vault.message);
     } catch (err) {
       await onRefresh();
       onNotify(
         'error',
-        'Vault sync failed',
+        'Vault pull failed',
         err instanceof Error ? err.message : String(err)
       );
     } finally {
       setSyncing(false);
+    }
+  };
+
+  const handleSyncNow = () => {
+    if (vault?.state === 'sync_error') {
+      onConfirm({
+        title: 'Pull vault and overwrite server memory?',
+        description:
+          'The last vault push failed. Pulling now will replace current in-memory keys, bindings, secrets, and tokens with the last saved copy in Hugging Face. Use Push Vault instead to save local changes.',
+        confirmLabel: 'Pull & Overwrite',
+        destructive: true,
+        onConfirm: runPullVault,
+      });
+      return;
+    }
+    void runPullVault();
+  };
+
+  const handlePushVault = async () => {
+    setPushing(true);
+    try {
+      const res = await api.pushVault();
+      await onRefresh();
+      onNotify('success', 'Vault pushed', res.vault.message);
+    } catch (err) {
+      await onRefresh();
+      onNotify(
+        'error',
+        'Vault push failed',
+        err instanceof Error ? err.message : String(err)
+      );
+    } finally {
+      setPushing(false);
     }
   };
 
@@ -302,7 +337,7 @@ export function KeysView({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={openAddModal}
@@ -313,12 +348,23 @@ export function KeysView({
           </button>
           <button
             type="button"
-            onClick={() => void handleSyncNow()}
-            disabled={syncing || !vault?.configured}
+            onClick={() => void handlePushVault()}
+            disabled={pushing || syncing || !vault?.configured}
+            title="Save current in-memory keys, bindings, secrets, and tokens to Hugging Face"
+            className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-transparent px-3.5 text-xs font-medium text-[#f4f4f5] transition-colors hover:bg-[#181b23] whitespace-nowrap disabled:opacity-40 sm:h-9"
+          >
+            <UploadCloud className={`h-3.5 w-3.5 ${pushing ? 'animate-pulse' : ''}`} />
+            {pushing ? 'Pushing...' : 'Push Vault'}
+          </button>
+          <button
+            type="button"
+            onClick={handleSyncNow}
+            disabled={syncing || pushing || !vault?.configured}
+            title="Load the encrypted vault from Hugging Face into server memory"
             className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-transparent px-3.5 text-xs font-medium text-[#f4f4f5] transition-colors hover:bg-[#181b23] whitespace-nowrap disabled:opacity-40 sm:h-9"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-            Sync Now
+            Pull Vault
           </button>
         </div>
       </header>

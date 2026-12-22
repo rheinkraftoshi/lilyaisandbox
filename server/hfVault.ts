@@ -4,7 +4,16 @@ export const VAULT_FILE_PATH = 'keys-vault.enc.json';
 const VAULT_VERSION = 4;
 const SAFE_REPO_RE = /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/;
 const SAFE_BRANCH_RE = /^[a-zA-Z0-9._/-]{1,64}$/;
-const REQUEST_TIMEOUT_MS = 10_000;
+const REQUEST_TIMEOUT_MS = 30_000;
+const MAX_FETCH_RETRIES = 2;
+const RETRY_BASE_DELAY_MS = 750;
+const REPO_PRIVACY_CACHE_TTL_MS = 5 * 60 * 1000;
+
+const repoPrivacyCache = new Map<string, number>();
+
+export function clearRepoPrivacyCache(): void {
+  repoPrivacyCache.clear();
+}
 
 export interface EncryptedVaultEnvelope {
   version: number;
@@ -243,36 +252,124 @@ export function decryptVaultPayload(envelope: EncryptedVaultEnvelope, masterKey:
   }
 }
 
-async function hfFetch(url: string, init: RequestInit): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+function isAbortError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { name?: string; message?: string };
+  return e.name === 'AbortError' || /operation was aborted|aborted/i.test(e.message || '');
+}
+
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || (status >= 500 && status <= 504);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function scrubToken(text: string, token: string): string {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  const safe = token ? cleaned.split(token).join('[REDACTED]') : cleaned;
+  return safe.length > 220 ? `${safe.slice(0, 220)}...` : safe;
+}
+
+async function readErrorDetail(res: Response, token: string): Promise<string> {
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
+    const raw = await res.text();
+    const detail = scrubToken(raw, token);
+    return detail ? `: ${detail}` : '';
+  } catch {
+    return '';
   }
 }
 
+async function hfFetch(
+  url: string,
+  init: RequestInit,
+  operationLabel: string,
+  token: string
+): Promise<Response> {
+  const method = (init.method || 'GET').toUpperCase();
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt <= MAX_FETCH_RETRIES; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+      const res = await fetch(url, { ...init, signal: controller.signal });
+      if (isRetryableStatus(res.status) && attempt < MAX_FETCH_RETRIES) {
+        const delay = RETRY_BASE_DELAY_MS * Math.pow(2, attempt);
+        console.warn(
+          `[vault] HF ${operationLabel} returned ${res.status} (attempt ${attempt + 1}/${MAX_FETCH_RETRIES + 1}); retrying in ${delay}ms`
+        );
+        await sleep(delay);
+        continue;
+      }
+      return res;
+    } catch (err) {
+      lastError = err;
+      const aborted = isAbortError(err);
+      if (attempt < MAX_FETCH_RETRIES) {
+        const delay = RETRY_BASE_DELAY_MS * Math.pow(2, attempt);
+        console.warn(
+          `[vault] HF ${operationLabel} ${aborted ? `timed out after ${REQUEST_TIMEOUT_MS / 1000}s` : 'network error'} (attempt ${attempt + 1}/${MAX_FETCH_RETRIES + 1}); retrying in ${delay}ms`
+        );
+        await sleep(delay);
+        continue;
+      }
+      if (aborted) {
+        throw new Error(
+          `Hugging Face request timed out after ${REQUEST_TIMEOUT_MS / 1000}s (${method} ${operationLabel}) after ${MAX_FETCH_RETRIES + 1} attempts.`
+        );
+      }
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        `Hugging Face network error (${method} ${operationLabel}): ${scrubToken(rawMsg, token)}`
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error(`Hugging Face request failed (${method} ${operationLabel}).`);
+}
+
 export async function assertDatasetRepoIsPrivate(repo: string, token: string): Promise<void> {
-  const res = await hfFetch(`https://huggingface.co/api/datasets/${repo}`, {
-    method: 'GET',
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const cachedUntil = repoPrivacyCache.get(repo);
+  if (cachedUntil && cachedUntil > Date.now()) {
+    return;
+  }
+
+  const res = await hfFetch(
+    `https://huggingface.co/api/datasets/${repo}`,
+    {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+    },
+    'repo metadata',
+    token
+  );
 
   if (res.status === 401 || res.status === 403) {
+    repoPrivacyCache.delete(repo);
     throw new Error('Hugging Face token was rejected or lacks access to this dataset repository.');
   }
   if (res.status === 404) {
+    repoPrivacyCache.delete(repo);
     throw new Error(`Hugging Face dataset "${repo}" was not found. Create it as a Private dataset first.`);
   }
   if (!res.ok) {
-    throw new Error(`Hugging Face repo check failed (${res.status}).`);
+    const detail = await readErrorDetail(res, token);
+    throw new Error(`Hugging Face repo check failed (${res.status})${detail}`);
   }
 
   const info = (await res.json()) as { private?: boolean };
   if (info.private !== true) {
+    repoPrivacyCache.delete(repo);
     throw new PublicRepoError(repo);
   }
+  repoPrivacyCache.set(repo, Date.now() + REPO_PRIVACY_CACHE_TTL_MS);
 }
 
 export async function pullEncryptedVaultDocument<
@@ -294,10 +391,15 @@ export async function pullEncryptedVaultDocument<
   await assertDatasetRepoIsPrivate(cfg.repo, cfg.token);
 
   const rawUrl = `https://huggingface.co/datasets/${cfg.repo}/raw/${encodeURIComponent(cfg.branch)}/${VAULT_FILE_PATH}`;
-  const res = await hfFetch(rawUrl, {
-    method: 'GET',
-    headers: { Authorization: `Bearer ${cfg.token}` },
-  });
+  const res = await hfFetch(
+    rawUrl,
+    {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${cfg.token}` },
+    },
+    'vault read',
+    cfg.token
+  );
 
   if (res.status === 404) {
     return {
@@ -314,7 +416,11 @@ export async function pullEncryptedVaultDocument<
     };
   }
   if (!res.ok) {
-    throw new Error(`Failed to read vault from Hugging Face (${res.status}).`);
+    if (res.status === 401 || res.status === 403) {
+      repoPrivacyCache.delete(cfg.repo);
+    }
+    const detail = await readErrorDetail(res, cfg.token);
+    throw new Error(`Failed to read vault from Hugging Face (${res.status})${detail}`);
   }
 
   const envelope = (await res.json()) as EncryptedVaultEnvelope;
@@ -417,20 +523,27 @@ export async function pushEncryptedVaultDocument<
     ].join('\n') + '\n';
 
   const commitUrl = `https://huggingface.co/api/datasets/${cfg.repo}/commit/${encodeURIComponent(cfg.branch)}`;
-  const res = await hfFetch(commitUrl, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${cfg.token}`,
-      'Content-Type': 'application/x-ndjson',
+  const res = await hfFetch(
+    commitUrl,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cfg.token}`,
+        'Content-Type': 'application/x-ndjson',
+      },
+      body: ndjsonBody,
     },
-    body: ndjsonBody,
-  });
+    'vault commit',
+    cfg.token
+  );
 
   if (res.status === 401 || res.status === 403) {
+    repoPrivacyCache.delete(cfg.repo);
     throw new Error('Hugging Face token lacks Write permission for this dataset repository.');
   }
   if (!res.ok) {
-    throw new Error(`Failed to commit encrypted vault to Hugging Face (${res.status}).`);
+    const detail = await readErrorDetail(res, cfg.token);
+    throw new Error(`Failed to commit encrypted vault to Hugging Face (${res.status})${detail}`);
   }
 
   return { updatedAt: envelope.updatedAt };

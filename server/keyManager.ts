@@ -218,7 +218,9 @@ class KeyManager {
     };
   }
 
-  async persistVaultIfConfigured(): Promise<void> {
+  private persistQueue: Promise<void> = Promise.resolve();
+
+  private async writeVaultSnapshotNow(): Promise<void> {
     const cfg = getVaultConfig();
     if (!cfg.status.configured) {
       this.refreshUnconfiguredState();
@@ -241,12 +243,53 @@ class KeyManager {
       if (err instanceof PublicRepoError) {
         this.vaultState = 'public_repo_blocked';
         this.vaultMessage = err.message;
+        console.error('[vault] blocked public repo:', cfg.status.repo);
         throw err;
       }
+      const message = err instanceof Error ? err.message : String(err);
       this.vaultState = 'sync_error';
-      this.vaultMessage = err instanceof Error ? err.message : String(err);
+      this.vaultMessage = message;
+      console.error('[vault] push failed:', scrubSecretsFromText(message, { token: cfg.token, masterKey: cfg.masterKey }));
       throw err;
     }
+  }
+
+  async persistVaultIfConfigured(): Promise<void> {
+    const cfg = getVaultConfig();
+    if (!cfg.status.configured) {
+      this.refreshUnconfiguredState();
+      return;
+    }
+
+    // Serialize concurrent commits so rapid edits never collide on HF Hub.
+    const run = this.persistQueue.then(
+      () => this.writeVaultSnapshotNow(),
+      () => this.writeVaultSnapshotNow()
+    );
+    this.persistQueue = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  }
+
+  async pushToVault(): Promise<{
+    providers: typeof PROVIDERS;
+    keys: MaskedKeyEntry[];
+    vault: VaultStatus;
+  }> {
+    const cfg = getVaultConfig();
+    if (!cfg.status.configured) {
+      this.refreshUnconfiguredState();
+      throw new Error(`Vault not configured. Missing: ${cfg.status.missingEnvVars.join(', ')}`);
+    }
+    await this.persistVaultIfConfigured();
+    normalizePriorities(this.entries);
+    return {
+      providers: PROVIDERS,
+      keys: this.entries.map(toMasked),
+      vault: this.getVaultStatus(),
+    };
   }
 
   async syncFromVault(): Promise<{
